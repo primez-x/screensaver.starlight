@@ -8,7 +8,7 @@ import xbmcaddon
 import xbmcgui
 
 
-class StarlightWindow(xbmcgui.WindowXMLDialog):
+class StarlightWindow(xbmcgui.WindowXML):
     def __init__(self, *args):
         self.stopped = False
         self.ready = False

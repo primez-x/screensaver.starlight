@@ -182,6 +182,16 @@ def build(output):
         "comet.png": streak(),
         "meteor.png": streak(False),
     }
+    # Bake the haze and dense star layers into one opaque background per style.
+    for style in ('deep', 'quiet'):
+        field = Image.new('RGBA', (1024, 576), VOID)
+        haze = images['nebula.png'].resize(field.size, Image.Resampling.LANCZOS)
+        if style == 'quiet':
+            haze.putalpha(haze.getchannel('A').point(lambda value: round(value * 0.6)))
+        field.alpha_composite(haze)
+        for name in (('stars-far.png', 'stars-mid.png') if style == 'deep' else ('stars-quiet.png',)):
+            field.alpha_composite(images[name])
+        images['field-' + style + '.png'] = field.convert('RGB')
     face = font(64)
     for value in [f"{n:02}" for n in range(60)] + [str(n) for n in range(1, 10)]:
         image = Image.new("RGBA", (80, 90))
@@ -191,7 +201,10 @@ def build(output):
     colon = Image.new("RGBA", (18, 90))
     ImageDraw.Draw(colon).text((9, 18), ":", font=face, anchor="mt", fill=FROST+(89,))
     images["clock/colon.png"] = colon
+    background_sources = {"stars-far.png", "stars-mid.png", "stars-quiet.png", "nebula.png"}
     for relative, image in images.items():
+        if relative in background_sources:
+            continue
         path = media / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         image.save(path, compress_level=9)
@@ -220,7 +233,7 @@ def build(output):
         draw.text((x, 312), char, font=face, fill=FROST+(255,))
         x += draw.textlength(char, font=face) + 14
     fanart.convert("RGB").save(output / "fanart.jpg", quality=95, subsampling=0)
-    return len(images) + 2
+    return len(images) - len(background_sources) + 2
 
 
 if __name__ == "__main__":

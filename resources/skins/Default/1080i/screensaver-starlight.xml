@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<window type="dialog" modality="modal">
+<window>
   <coordinates>
     <system>1</system>
   </coordinates>
@@ -10,45 +10,26 @@
     </control>
     <control type="group" id="100">
       <description>Slow drift includes every luminous control, including the clock</description>
-      <animation effect="slide" start="-24,-12" end="24,12" time="180000" condition="true" pulse="true" tween="sine" easing="inout">Conditional</animation>
-      <animation effect="slide" start="0,-8" end="0,8" time="263000" condition="true" pulse="true" tween="sine" easing="inout">Conditional</animation>
+      <animation effect="slide" start="-24,-12" end="24,12" time="360000" condition="true" pulse="true" tween="sine" easing="inout">Conditional</animation>
       <control type="image" id="110">
         <left>-64</left><top>-36</top><width>2048</width><height>1152</height>
-        <texture>nebula.png</texture>
+        <texture>field-deep.png</texture>
         <visible>String.IsEqual(Window.Property(starlight.style),deep)</visible>
-      </control>
-      <control type="image" id="111">
-        <left>-64</left><top>-36</top><width>2048</width><height>1152</height>
-        <texture>nebula.png</texture>
-        <colordiffuse>99FFFFFF</colordiffuse>
-        <visible>String.IsEqual(Window.Property(starlight.style),quiet)</visible>
       </control>
       <control type="image" id="120">
         <left>-64</left><top>-36</top><width>2048</width><height>1152</height>
-        <texture>stars-quiet.png</texture>
+        <texture>field-quiet.png</texture>
         <visible>String.IsEqual(Window.Property(starlight.style),quiet)</visible>
       </control>
-      <control type="group" id="200">
+      <control type="image" id="230">
+        <left>-64</left><top>-36</top><width>2048</width><height>1152</height>
+        <texture>stars-near.png</texture>
         <visible>String.IsEqual(Window.Property(starlight.style),deep)</visible>
-        <control type="image" id="210">
-          <left>-64</left><top>-36</top><width>2048</width><height>1152</height>
-          <texture>stars-far.png</texture>
-          <animation effect="slide" start="-4,-3" end="4,3" time="233000" condition="!String.IsEmpty(Window.Property(starlight.ambient))" pulse="true" tween="sine" easing="inout">Conditional</animation>
-        </control>
-        <control type="image" id="220">
-          <left>-64</left><top>-36</top><width>2048</width><height>1152</height>
-          <texture>stars-mid.png</texture>
-          <animation effect="slide" start="8,-6" end="-8,6" time="191000" condition="!String.IsEmpty(Window.Property(starlight.ambient))" pulse="true" tween="sine" easing="inout">Conditional</animation>
-        </control>
-        <control type="image" id="230">
-          <left>-64</left><top>-36</top><width>2048</width><height>1152</height>
-          <texture>stars-near.png</texture>
-          <animation effect="slide" start="-12,10" end="12,-10" time="137000" condition="!String.IsEmpty(Window.Property(starlight.ambient))" pulse="true" tween="sine" easing="inout">Conditional</animation>
-        </control>
+        <animation effect="slide" start="-12,10" end="12,-10" time="360000" condition="!String.IsEmpty(Window.Property(starlight.ambient))" pulse="true" tween="sine" easing="inout">Conditional</animation>
       </control>
       <control type="group" id="500">
         <description>The event horizon and planet share the same slow travel</description>
-        <animation effect="slide" start="-100,50" end="100,-50" time="310000" condition="true" pulse="true" tween="sine" easing="inout">Conditional</animation>
+        <animation effect="slide" start="-100,50" end="100,-50" time="620000" condition="true" pulse="true" tween="sine" easing="inout">Conditional</animation>
         <control type="image" id="510">
           <left>1084</left><top>138</top><width>512</width><height>384</height>
           <texture>event-horizon.png</texture>
@@ -64,20 +45,20 @@
         <left>404</left><top>744</top><width>32</width><height>32</height>
         <texture>twinkle.png</texture>
         <colordiffuse>CCFFFFFF</colordiffuse>
-        <animation effect="fade" start="30" end="90" time="4300" condition="!String.IsEmpty(Window.Property(starlight.ambient))" pulse="true" tween="sine" easing="inout">Conditional</animation>
+        <animation effect="fade" start="30" end="90" time="12000" condition="!String.IsEmpty(Window.Property(starlight.ambient))" pulse="true" tween="sine" easing="inout">Conditional</animation>
       </control>
       <control type="image" id="320">
         <left>1629</left><top>849</top><width>22</width><height>22</height>
         <texture>twinkle.png</texture>
         <colordiffuse>99FFFFFF</colordiffuse>
-        <animation effect="fade" start="75" end="25" time="6700" condition="!String.IsEmpty(Window.Property(starlight.ambient))" pulse="true" tween="sine" easing="inout">Conditional</animation>
+        <animation effect="fade" start="75" end="25" time="18000" condition="!String.IsEmpty(Window.Property(starlight.ambient))" pulse="true" tween="sine" easing="inout">Conditional</animation>
       </control>
       <control type="image" id="330">
         <left>892</left><top>632</top><width>16</width><height>16</height>
         <texture>twinkle.png</texture>
         <visible>String.IsEqual(Window.Property(starlight.style),deep)</visible>
         <colordiffuse>99FFFFFF</colordiffuse>
-        <animation effect="fade" start="20" end="70" time="8100" condition="!String.IsEmpty(Window.Property(starlight.ambient))" pulse="true" tween="sine" easing="inout">Conditional</animation>
+        <animation effect="fade" start="20" end="70" time="24000" condition="!String.IsEmpty(Window.Property(starlight.ambient))" pulse="true" tween="sine" easing="inout">Conditional</animation>
       </control>
       <control type="image" id="350">
         <left>154</left><top>216</top><width>560</width><height>28</height>
@@ -151,7 +132,7 @@
         <description>Plain Manrope clock; Kodi time labels select the number textures</description>
         <left>160</left><top>140</top>
         <visible>!String.IsEmpty(Window.Property(starlight.clock))</visible>
-        <animation effect="slide" start="-72,-38" end="72,38" time="227000" condition="true" pulse="true" tween="sine" easing="inout">Conditional</animation>
+        <animation effect="slide" start="-72,-38" end="72,38" time="454000" condition="true" pulse="true" tween="sine" easing="inout">Conditional</animation>
         <control type="image" id="610">
           <left>0</left><top>0</top><width>80</width><height>90</height>
           <texture>clock/$INFO[System.Time(hh)].png</texture>

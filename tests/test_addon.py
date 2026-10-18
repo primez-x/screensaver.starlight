@@ -74,9 +74,19 @@ class PackageTests(unittest.TestCase):
                 memory += image.width * image.height * 4
         self.assertLess(memory, 16 * 1024 * 1024)
 
+    def test_starfield_backgrounds_are_precomposed_and_opaque(self):
+        window = ET.parse(WINDOW).getroot()
+        for style in ('deep', 'quiet'):
+            path = SKIN / 'media' / ('field-' + style + '.png')
+            self.assertTrue(path.is_file())
+            with Image.open(path) as image:
+                self.assertEqual(image.mode, 'RGB')
+        layers = [node.text for node in window.iter('texture') if node.text.startswith('stars-')]
+        self.assertLessEqual(len(layers), 1)
+
     def test_scene_contract(self):
         window = ET.parse(WINDOW).getroot()
-        self.assertEqual(window.get("modality"), "modal")
+        self.assertIsNone(window.get("modality"))
         whole_scene = window.find("controls/control[@id='100']")
         self.assertIsNotNone(whole_scene)
         drift = whole_scene.findall("animation[@effect='slide']")

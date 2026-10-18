@@ -67,7 +67,7 @@ class RuntimeTests(unittest.TestCase):
             def getSettingBool(self, key):
                 return {"show_clock": clock, "ambient_effects": ambient}[key]
 
-        xbmc.Monitor, gui.WindowXMLDialog, addon_api.Addon = Monitor, Window, Addon
+        xbmc.Monitor, gui.WindowXML, addon_api.Addon = Monitor, Window, Addon
         with patch.dict("sys.modules", {"xbmc": xbmc, "xbmcgui": gui, "xbmcaddon": addon_api}), \
                 patch("time.monotonic", side_effect=lambda: state["now"]), \
                 patch("random.Random", return_value=random.Random(17)):
