@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<addon id="screensaver.starlight" name="Starlight" version="1.0.0" provider-name="primez-x">
+  <requires>
+    <import addon="xbmc.python" version="3.0.0"/>
+  </requires>
+  <extension point="xbmc.ui.screensaver" library="default.py"/>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="en_GB">A quiet journey through the stars</summary>
+    <description lang="en_GB">A gold event horizon drifts across a dark sky. Choose Deep field for parallax stars, an orbiting planet, comets and rare meteor showers, or Quiet sky for a calmer scene. A faint clock and slow whole-scene drift complete the view. Works with any skin.</description>
+    <license>All rights reserved</license>
+    <platform>all</platform>
+    <assets>
+      <icon>icon.png</icon>
+      <fanart>fanart.jpg</fanart>
+    </assets>
+    <news>v1.0.0 First release: Deep field and Quiet sky, a gold event horizon, ambient events and a clock with slow panel-protection drift.</news>
+  </extension>
+</addon>
