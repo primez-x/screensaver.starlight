@@ -6,7 +6,8 @@ import math
 from pathlib import Path
 import random
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from functools import lru_cache
 
 ROOT = Path(__file__).resolve().parents[1]
 MEDIA = Path("resources/skins/Default/media")
@@ -58,67 +59,101 @@ def nebula():
     return result
 
 
+def smoothstep(low, high, value):
+    fraction = max(0, min(1, (value-low)/(high-low)))
+    return fraction*fraction*(3-2*fraction)
+
+
+@lru_cache(maxsize=8)
+def horizon(size, radius, tilt=-8):
+    """D1: an eight-degree near disk, two lens images and a black shadow.
+
+    Sample each radial filament across a narrow Gaussian band. Pillow rotates
+    the oversampled field and supplies the same quantized glow as the draft.
+    """
+    width, height = size
+    count = width*height
+    near, upper, lower = ([0.0]*count for _ in range(3))
+    elevation = math.sin(math.radians(8))
+    line_width, lens_width = .018, .030
+    step = (3.03-1.24)/127
+    for column in range(width):
+        x = (column-(width-1)/2)/radius
+        for ring in range(128):
+            r = 1.24+ring*step
+            weight = smoothstep(1.24, 1.38, r)*(1-smoothstep(2.36, 3.03, r))
+            weight *= math.exp(-(r-1.24)/.63)*(1+.095*math.sin(45*r)+.035*math.sin(93*r))
+            if not weight or abs(x) >= r:
+                continue
+            upper_r = 1.16+.32*(r-1.24)
+            lower_r = 1.075+.29*(r-1.24)
+            join_upper = math.sqrt(r*r-upper_r*upper_r)*elevation
+            join_lower = math.sqrt(r*r-lower_r*lower_r)*elevation
+            curves = [(near, math.sqrt(r*r-x*x)*elevation, line_width,
+                       smoothstep(0, .07, r-abs(x)))]
+            if abs(x) < upper_r:
+                curves.append((upper, join_upper-(1.13+.10*(r-1.24)+join_upper)*math.sqrt(1-(x/upper_r)**2),
+                               lens_width, smoothstep(0, .045, upper_r-abs(x))))
+            if abs(x) < lower_r:
+                curves.append((lower, join_lower+(1.045+.15*(r-1.24)-join_lower)*math.sqrt(1-(x/lower_r)**2),
+                               lens_width, smoothstep(0, .045, lower_r-abs(x))))
+            for field, centre, sigma, valid in curves:
+                centre = centre*radius+(height-1)/2
+                spread = sigma*radius
+                amplitude = weight*valid*step/.055
+                for row in range(max(0, math.floor(centre-6*spread)), min(height, math.ceil(centre+6*spread)+1)):
+                    field[row*width+column] += amplitude*math.exp(-.5*((row-centre)/spread)**2)
+    back_raw, near_raw = bytearray(count), bytearray(count)
+    photons = [0.0]*count
+    for row in range(height):
+        y = (row-(height-1)/2)/radius
+        for column in range(width):
+            index = row*width+column
+            x = (column-(width-1)/2)/radius
+            approach = 1/(1+math.exp(max(-30, min(30, x*2))))
+            beaming = .40+1.40*approach
+            near[index] *= beaming*.88
+            photon = math.exp(-.5*((math.hypot(x, y)-1.015)/.012)**2)*(.75+.35*approach)
+            photons[index] = photon
+            back = upper[index]*beaming*.55+lower[index]*beaming*.105+photon*1.65
+            upper[index] = 1-math.exp(-back)
+            lower[index] = 1-math.exp(-near[index])
+            back_raw[index] = int(upper[index]*255)
+            near_raw[index] = int(lower[index]*255)
+    def blur(data, extent):
+        return Image.frombytes('L', size, bytes(data)).filter(ImageFilter.GaussianBlur(extent)).tobytes()
+    back_soft, back_wide = blur(back_raw, radius*.10), blur(back_raw, radius*.32)
+    near_soft, near_wide = blur(near_raw, radius*.055), blur(near_raw, radius*.21)
+    pixels = bytearray(count*4)
+    gold, frost = (245/255, 194/255, 122/255), (244/255, 247/255, 251/255)
+    for row in range(height):
+        y = (row-(height-1)/2)/radius
+        for column in range(width):
+            index = row*width+column
+            x = (column-(width-1)/2)/radius
+            distance = math.hypot(x, y)
+            outside = smoothstep(.995, 1.005, distance)
+            back = (upper[index]+back_soft[index]/255*.42+back_wide[index]/255*.26)*outside
+            glow = near_soft[index]/255*.26+near_wide[index]/255*.15
+            if distance < .995:
+                glow *= smoothstep(.002, .035, near[index])
+            energy = min(1, back+lower[index]+glow)
+            approach = 1/(1+math.exp(max(-30, min(30, x*2))))
+            white = min(.95, .10+.55*approach+.19*lower[index]+.15*photons[index])
+            rgb = [energy*(a*(1-white)+b*white) for a,b in zip(gold, frost)]
+            alpha = max(max(rgb), 1-outside)
+            offset = index*4
+            for channel, value in enumerate(rgb):
+                pixels[offset+channel] = round(max(0, min(1, value/max(alpha, 1e-6)))*255)
+            pixels[offset+3] = round(max(0, min(1, alpha))*255)
+    # Pillow's positive angle is counter-clockwise; the draft uses screen axes.
+    return Image.frombytes('RGBA', size, bytes(pixels)).rotate(-tilt, Image.Resampling.BICUBIC)
+
+
 def event_horizon(width=512, tilt=20):
-    """Gold accretion disk, upper lens, photon ring, black core, near-side flare."""
-    scale = 3
-    height = round(width * 0.75)
-    size = (width * scale, height * scale)
-    cx, cy, radius = width * scale / 2, height * scale / 2, 70 * scale * width / 512
-    result = Image.new("RGBA", size)
-
-    def ellipse(rx, ry, colour, width, blur=0):
-        layer = Image.new("RGBA", size)
-        ImageDraw.Draw(layer).ellipse((cx-rx, cy-ry, cx+rx, cy+ry),
-                                      outline=colour, width=max(1, round(width)))
-        return layer.filter(ImageFilter.GaussianBlur(blur)) if blur else layer
-
-    draw = ImageDraw.Draw(result)
-    stops = ((0, 0), (0.42, 0), (0.5, 0.55), (0.62, 0.12), (1, 0))
-    for step in range(240, 0, -1):
-        fraction = step / 240
-        for (a, low), (b, high) in zip(stops, stops[1:]):
-            if a <= fraction <= b:
-                opacity = low + (high-low)*(fraction-a)/(b-a)
-                break
-        extent = radius * 2.4 * fraction
-        draw.ellipse((cx-extent, cy-extent, cx+extent, cy+extent),
-                     fill=GOLD+(round(255*opacity),))
-    disk = Image.new("RGBA", size)
-    for stroke, colour, blur in ((0.36, GOLD + (65,), 6),
-                                (0.14, GOLD + (215,), 2),
-                                (0.03, WARM + (215,), 0)):
-        disk.alpha_composite(ellipse(radius*2.6, radius*0.3, colour,
-                                     radius*stroke, blur*scale))
-    fade = Image.new("L", size)
-    draw = ImageDraw.Draw(fade)
-    for x in range(size[0]):
-        edge = abs(x-cx) / (radius*2.75)
-        draw.line((x, 0, x, size[1]), fill=round(255*max(0, min(1, (1-edge)*2.4))))
-    disk.putalpha(ImageChops.multiply(disk.getchannel("A"), fade))
-    back = disk.copy()
-    ImageDraw.Draw(back).rectangle((0, cy, size[0], size[1]), fill=(0, 0, 0, 0))
-    result.alpha_composite(back)
-    for factor, start, end, stroke, colour, blur in (
-            (1.42, 180, 360, 0.5, GOLD+(72,), 6),
-            (1.42, 180, 360, 0.2, GOLD+(218,), 2),
-            (1.42, 180, 360, 0.035, WARM+(218,), 0),
-            (1.16, 0, 180, 0.09, GOLD+(153,), 2)):
-        layer = Image.new("RGBA", size)
-        extent = radius*factor
-        ImageDraw.Draw(layer).arc((cx-extent, cy-extent, cx+extent, cy+extent),
-                                  start, end, fill=colour, width=max(1, round(radius*stroke)))
-        result.alpha_composite(layer.filter(ImageFilter.GaussianBlur(blur*scale)))
-    result.alpha_composite(ellipse(radius*1.06, radius*1.06, WARM+(242,), radius*0.035, 2*scale))
-    ImageDraw.Draw(result).ellipse((cx-radius, cy-radius, cx+radius, cy+radius), fill=(1, 2, 4, 255))
-    front = disk.copy()
-    ImageDraw.Draw(front).rectangle((0, 0, size[0], cy-1), fill=(0, 0, 0, 0))
-    result.alpha_composite(front)
-    flare = Image.new("RGBA", size)
-    x, y, r = cx-radius*2.1, cy+radius*0.06, radius*0.1
-    ImageDraw.Draw(flare).ellipse((x-r, y-r, x+r, y+r), fill=WARM+(220,))
-    result.alpha_composite(flare.filter(ImageFilter.GaussianBlur(2*scale)))
-    result = result.rotate(tilt, Image.Resampling.BICUBIC)
-    return result.resize((width, height), Image.Resampling.LANCZOS)
+    """Render D1 at twice the sprite size, with the approved screen rotation."""
+    return horizon((width*2, round(width*.75)*2), 140*width/512, -tilt).resize(
+        (width, round(width*.75)), Image.Resampling.LANCZOS)
 
 
 def sparkle():
