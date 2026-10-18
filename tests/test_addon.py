@@ -31,7 +31,7 @@ class PackageTests(unittest.TestCase):
         extension = addon.find("extension[@point='xbmc.ui.screensaver']")
         self.assertEqual(extension.get("library"), "default.py")
         metadata = addon.find("extension[@point='xbmc.addon.metadata']")
-        self.assertEqual(metadata.findtext("license"), "All rights reserved")
+        self.assertEqual(metadata.findtext("license"), "GPL-2.0-or-later")
         self.assertTrue(metadata.findtext("news").startswith("v1.0.0 "))
         for asset in metadata.findall("assets/*"):
             self.assertTrue((ROOT / asset.text).is_file())

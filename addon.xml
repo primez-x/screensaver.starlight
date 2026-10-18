@@ -7,7 +7,7 @@
   <extension point="xbmc.addon.metadata">
     <summary lang="en_GB">A quiet journey through the stars</summary>
     <description lang="en_GB">A gold event horizon drifts across a dark sky. Choose Deep field for parallax stars, an orbiting planet, comets and rare meteor showers, or Quiet sky for a calmer scene. A faint clock and slow whole-scene drift complete the view. Works with any skin.</description>
-    <license>All rights reserved</license>
+    <license>GPL-2.0-or-later</license>
     <platform>all</platform>
     <assets>
       <icon>icon.png</icon>
