@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RuntimeTests(unittest.TestCase):
-    def launch(self, *, style=0, ambient=True, clock=True, duration=1000, stop="abort"):
+    def launch(self, *, style=0, ambient=True, clock=True, duration=1000, stop="abort", theme=None):
         state = {"now": 0.0, "changes": [], "closed": 0, "props": {}}
         xbmc, addon_api, gui = (ModuleType(name) for name in ("xbmc", "xbmcaddon", "xbmcgui"))
 
@@ -67,6 +67,7 @@ class RuntimeTests(unittest.TestCase):
             def getSettingBool(self, key):
                 return {"show_clock": clock, "ambient_effects": ambient}[key]
 
+        gui.Window = lambda number: type("Home", (), {"getProperty": lambda self, key: (theme or {}).get(key, "")})()
         xbmc.Monitor, gui.WindowXML, addon_api.Addon = Monitor, Window, Addon
         with patch.dict("sys.modules", {"xbmc": xbmc, "xbmcgui": gui, "xbmcaddon": addon_api}), \
                 patch("time.monotonic", side_effect=lambda: state["now"]), \

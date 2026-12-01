@@ -18,11 +18,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SKIN = ROOT / "resources/skins/Default"
 
 
-def render(style, *, events=False, clock=True, ambient=True):
+def render(style, *, events=False, clock=True, ambient=True, accent="F5C27A", accent2=None):
     properties = {"starlight.style": style, "starlight.clock": "true" if clock else "",
                   "starlight.ambient": "true" if ambient else "",
                   "starlight.comet": "upper" if events and ambient else "",
                   "starlight.shower": "3" if events and ambient and style == "deep" else ""}
+    properties.update({"starlight.accent": "FF" + accent, "starlight.accent2": "FF" + (accent2 or accent)})
     result = Image.new("RGBA", (1920, 1080))
 
     def visible(expression):
@@ -54,6 +55,7 @@ def render(style, *, events=False, clock=True, ambient=True):
                 (int(node.findtext("width")), int(node.findtext("height"))), Image.Resampling.LANCZOS)
         diffuse = node.findtext("colordiffuse")
         if diffuse:
+            diffuse = re.sub(r"\$INFO\[Window.Property\(([^)]+)\)\]", lambda match: properties[match[1]], diffuse)
             channels = tuple(int(diffuse[n:n+2], 16) for n in (2, 4, 6, 0))
             image = ImageChops.multiply(image, Image.new("RGBA", image.size, channels))
         rotations = [animation for animation in node.findall("animation")
@@ -80,9 +82,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("/tmp/starlight-screensaver"))
     parser.add_argument("--events", action="store_true", help="Include sample comet and meteor events")
+    parser.add_argument("--accent", default="F5C27A")
+    parser.add_argument("--accent2")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     for style, name in (("deep", "deep-field"), ("quiet", "quiet-sky")):
         path = args.output / f"{name}.png"
-        render(style, events=args.events).save(path)
+        render(style, events=args.events, accent=args.accent, accent2=args.accent2).save(path)
         print(path)

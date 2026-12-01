@@ -1,6 +1,7 @@
 """Starlight screensaver. Kodi animates the scene; Python schedules rare events."""
 
 import random
+import re
 import time
 
 import xbmc
@@ -17,6 +18,15 @@ class StarlightWindow(xbmcgui.WindowXML):
         if self.stopped:
             self.close()
             return
+        home = xbmcgui.Window(10000)
+        accent = home.getProperty("Starlight.Theme.Accent").upper()
+        second = home.getProperty("Starlight.Theme.Accent2").upper()
+        if not re.fullmatch(r"[0-9A-F]{6}", accent):
+            accent = "F5C27A"
+        if not re.fullmatch(r"[0-9A-F]{6}", second):
+            second = accent
+        self.setProperty("starlight.accent", "FF" + accent)
+        self.setProperty("starlight.accent2", "FF" + second)
         addon = xbmcaddon.Addon()
         self.deep = addon.getSettingInt("style") == 0
         self.ambient = addon.getSettingBool("ambient_effects")

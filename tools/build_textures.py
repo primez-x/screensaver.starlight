@@ -38,13 +38,17 @@ def stars(count, seed, max_radius, avoid=False):
     return high.resize((1024, 576), Image.Resampling.LANCZOS)
 
 
-def nebula():
+def nebula(part=None):
     size = (768, 432)
     result = Image.new("RGBA", size)
     clouds = ((520, 420, 620, 260, -18, (58, 79, 138), 0.35),
               (1500, 820, 560, 220, 12, (122, 74, 138), 0.25),
               (1340, 330, 420, 300, 0, GOLD, 0.12))
-    for cx, cy, rx, ry, angle, colour, strength in clouds:
+    for index, (cx, cy, rx, ry, angle, colour, strength) in enumerate(clouds):
+        if part is not None:
+            if (index == 1) != (part == 'secondary'):
+                continue
+            colour = (255, 255, 255)
         layer = Image.new("RGBA", size)
         pixels = layer.load()
         sine, cosine = math.sin(math.radians(angle)), math.cos(math.radians(angle))
@@ -220,13 +224,17 @@ def build(output):
     # Bake the haze and dense star layers into one opaque background per style.
     for style in ('deep', 'quiet'):
         field = Image.new('RGBA', (1024, 576), VOID)
-        haze = images['nebula.png'].resize(field.size, Image.Resampling.LANCZOS)
-        if style == 'quiet':
-            haze.putalpha(haze.getchannel('A').point(lambda value: round(value * 0.6)))
-        field.alpha_composite(haze)
         for name in (('stars-far.png', 'stars-mid.png') if style == 'deep' else ('stars-quiet.png',)):
             field.alpha_composite(images[name])
         images['field-' + style + '.png'] = field.convert('RGB')
+    # Preserve installed branding. Only the independent runtime scene uses masks.
+    for name in ('event-horizon.png', 'twinkle.png', 'comet.png', 'meteor.png'):
+        original = images[name]
+        image = Image.new('RGBA', original.size)
+        image.putdata([(max(r, g, b),) * 3 + (a,) for r, g, b, a in original.getdata()])
+        images[name] = image
+    images['nebula.png'] = nebula('primary')
+    images['nebula-secondary.png'] = nebula('secondary')
     face = font(64)
     for value in [f"{n:02}" for n in range(60)] + [str(n) for n in range(1, 10)]:
         image = Image.new("RGBA", (80, 90))
@@ -236,7 +244,7 @@ def build(output):
     colon = Image.new("RGBA", (18, 90))
     ImageDraw.Draw(colon).text((9, 18), ":", font=face, anchor="mt", fill=FROST+(89,))
     images["clock/colon.png"] = colon
-    background_sources = {"stars-far.png", "stars-mid.png", "stars-quiet.png", "nebula.png"}
+    background_sources = {"stars-far.png", "stars-mid.png", "stars-quiet.png"}
     for relative, image in images.items():
         if relative in background_sources:
             continue
@@ -245,7 +253,7 @@ def build(output):
         image.save(path, compress_level=9)
 
     icon = Image.new("RGBA", (512, 512), VOID)
-    icon.alpha_composite(images["nebula.png"].resize((512, 512)))
+    icon.alpha_composite(nebula().resize((512, 512)))
     icon.alpha_composite(stars(40, 3, 1.6).resize((512, 512)))
     mark = event_horizon(570, 8)
     icon.alpha_composite(mark, (-29, 42))
@@ -255,7 +263,7 @@ def build(output):
     icon.save(output / "icon.png", compress_level=9)
 
     fanart = Image.new("RGBA", (1280, 720), VOID)
-    fanart.alpha_composite(images["nebula.png"].resize(fanart.size))
+    fanart.alpha_composite(nebula().resize(fanart.size))
     field = stars(260, 7, 1.8).resize(fanart.size)
     ImageDraw.Draw(field).ellipse((590, 45, 1140, 630), fill=(0, 0, 0, 0))
     fanart.alpha_composite(field)
