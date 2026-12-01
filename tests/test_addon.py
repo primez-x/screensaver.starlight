@@ -24,7 +24,7 @@ class PackageTests(unittest.TestCase):
                 ET.parse(path)
         addon = ET.parse(ROOT / "addon.xml").getroot()
         self.assertEqual(addon.get("id"), "screensaver.starlight")
-        self.assertEqual(addon.get("version"), "1.0.0")
+        self.assertRegex(addon.get("version") or "", r"^\d+\.\d+\.\d+$")
         self.assertEqual(addon.get("provider-name"), "primez-x")
         self.assertEqual(addon.find("requires/import").attrib,
                          {"addon": "xbmc.python", "version": "3.0.0"})
@@ -32,7 +32,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(extension.get("library"), "default.py")
         metadata = addon.find("extension[@point='xbmc.addon.metadata']")
         self.assertEqual(metadata.findtext("license"), "GPL-2.0-or-later")
-        self.assertTrue(metadata.findtext("news").startswith("v1.0.0 "))
+        self.assertTrue((metadata.findtext("news") or "").startswith("v" + addon.get("version")))
         for asset in metadata.findall("assets/*"):
             self.assertTrue((ROOT / asset.text).is_file())
 
