@@ -15,9 +15,11 @@ class ThemeTests(unittest.TestCase):
         launch = test_runtime.RuntimeTests().launch
         state = launch(duration=1, theme={'Starlight.Theme.Name': 'Orion',
                                          'Starlight.Theme.Accent': 'f3add1',
-                                         'Starlight.Theme.Accent2': '9adce8'})
+                                         'Starlight.Theme.Accent2': '9adce8',
+                                         'Starlight.Theme.FocusGlow': '22d3ee'})
         self.assertEqual(state['props']['starlight.accent'], 'FFF3ADD1')
         self.assertEqual(state['props']['starlight.accent2'], 'FF9ADCE8')
+        self.assertEqual(state['props']['starlight.accent3'], 'FF22D3EE')
 
     def test_empty_or_invalid_colours_use_event_horizon(self):
         for value in ('', '../red', 'F00', 'FFFFFFFF', 'red'):
