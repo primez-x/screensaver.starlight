@@ -34,6 +34,9 @@ class RuntimeTests(unittest.TestCase):
             def clearProperty(self, key):
                 self.setProperty(key, "")
 
+            def onInit(self):
+                pass
+
             def show(self):
                 if stop == "before_init":
                     state["monitor"].onScreensaverDeactivated()
@@ -73,7 +76,7 @@ class RuntimeTests(unittest.TestCase):
                 patch("time.monotonic", side_effect=lambda: state["now"]), \
                 patch("random.Random", return_value=random.Random(17)):
             runpy.run_path(str(ROOT / "default.py"), run_name="__main__")
-        self.assertGreater(state["closed"], 0)
+        self.assertEqual(state["closed"], 1)
         self.assertEqual(state["args"], ("screensaver-starlight.xml", str(ROOT), "Default", "1080i"))
         return state
 

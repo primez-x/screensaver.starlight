@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<addon id="screensaver.starlight" name="Starlight" version="1.2.0" provider-name="primez-x">
+<addon id="screensaver.starlight" name="Starlight" version="1.2.1" provider-name="primez-x">
   <requires>
     <import addon="xbmc.python" version="3.0.0"/>
   </requires>
@@ -13,7 +13,10 @@
       <icon>icon.png</icon>
       <fanart>fanart.jpg</fanart>
     </assets>
-    <news>v1.2.0
+    <news>v1.2.1
+Open with the full scene on the first frame, close exactly once on exit, and draw the sky with smaller textures for a lighter GPU load.
+
+v1.2.0
 Apply the 4-stop Starlight palette peak glow to twinkles, comets and meteors while keeping primary and secondary nebula tints.
 
 v1.1.0

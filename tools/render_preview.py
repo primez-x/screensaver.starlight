@@ -23,8 +23,12 @@ def render(style, *, events=False, clock=True, ambient=True, accent="F5C27A", ac
                   "starlight.ambient": "true" if ambient else "",
                   "starlight.comet": "upper" if events and ambient else "",
                   "starlight.shower": "3" if events and ambient and style == "deep" else ""}
-    properties.update({"starlight.accent": "FF" + accent, "starlight.accent2": "FF" + (accent2 or accent)})
-    result = Image.new("RGBA", (1920, 1080))
+    accent2 = accent2 or accent
+    properties.update({"starlight.accent": "FF" + accent, "starlight.accent2": "FF" + accent2,
+                       "starlight.accent3": "FF" + accent2})
+    window = ET.parse(SKIN / "1080i/screensaver-starlight.xml").getroot()
+    clear = window.findtext("backgroundcolor", "FF000000")
+    result = Image.new("RGBA", (1920, 1080), tuple(int(clear[n:n+2], 16) for n in (2, 4, 6, 0)))
 
     def visible(expression):
         if not expression or expression == "true":
@@ -72,7 +76,6 @@ def render(style, *, events=False, clock=True, ambient=True, accent="F5C27A", ac
         else:
             result.alpha_composite(image, (left, top))
 
-    window = ET.parse(SKIN / "1080i/screensaver-starlight.xml").getroot()
     for node in window.findall("controls/control"):
         control(node)
     return result.convert("RGB")

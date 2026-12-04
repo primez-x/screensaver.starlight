@@ -15,6 +15,15 @@ VOID = (3, 5, 10, 255)
 FROST = (244, 247, 251)
 GOLD = (245, 194, 122)
 WARM = (255, 246, 228)
+# Sprite boxes keep one transparent texel ring, so Kodi samples them like the full layer.
+EVENT_HORIZON_BOX = (65, 55, 445, 322)
+# Nebula boxes are in the 256x144 grid: one texel covers 8x8 logical pixels.
+NEBULA_BOXES = {"primary": (0, 0, 238, 106), "secondary": (122, 70, 256, 144)}
+# Near-star boxes are in the 1024x576 grid: one texel covers 2x2 logical pixels.
+NEAR_STAR_BOXES = ((16, 318, 343, 366), (49, 160, 381, 170), (55, 447, 121, 515),
+                   (113, 53, 225, 129), (193, 216, 396, 261), (422, 11, 481, 374),
+                   (428, 515, 561, 531), (542, 319, 711, 392), (800, 41, 1016, 166),
+                   (800, 281, 811, 410), (945, 429, 1016, 548))
 
 
 def font(size):
@@ -38,6 +47,7 @@ def stars(count, seed, max_radius, avoid=False):
     return high.resize((1024, 576), Image.Resampling.LANCZOS)
 
 
+@lru_cache(maxsize=4)
 def nebula(part=None):
     size = (768, 432)
     result = Image.new("RGBA", size)
@@ -61,6 +71,26 @@ def nebula(part=None):
                     pixels[x, y] = colour + (round(255 * opacity),)
         result.alpha_composite(layer.filter(ImageFilter.GaussianBlur(16)))
     return result
+
+
+def sprites(image, *boxes):
+    """Crop disjoint boxes that hold every visible texel inside a transparent ring.
+
+    Clamp-to-edge sampling of each crop then matches the uncropped texture.
+    """
+    alpha = image.getchannel("A")
+    rest, covered = alpha.copy(), Image.new("L", image.size)
+    for box in boxes:
+        ring = alpha.crop(box)
+        ring.paste(0, (int(box[0] > 0), int(box[1] > 0), ring.width - (box[2] < image.width),
+                       ring.height - (box[3] < image.height)))
+        if covered.crop(box).getbbox() or ring.getbbox():
+            raise ValueError(f"Sprite box {box} overlaps or has no transparent ring")
+        covered.paste(255, box)
+        rest.paste(0, box)
+    if rest.getbbox():
+        raise ValueError(f"Visible texels outside sprite boxes: {rest.getbbox()}")
+    return [image.crop(box) for box in boxes]
 
 
 def smoothstep(low, high, value):
@@ -209,12 +239,10 @@ def build(output):
     media = output / MEDIA
     media.mkdir(parents=True, exist_ok=True)
     images = {
-        "void.png": Image.new("RGBA", (1, 1), VOID),
         "stars-far.png": stars(260, 21, 0.8),
         "stars-mid.png": stars(120, 22, 1.3, True),
         "stars-near.png": stars(40, 23, 2.2, True),
         "stars-quiet.png": stars(220, 13, 1.6, True),
-        "nebula.png": nebula(),
         "event-horizon.png": event_horizon(),
         "twinkle.png": sparkle(),
         "planet.png": planet(),
@@ -227,14 +255,19 @@ def build(output):
         for name in (('stars-far.png', 'stars-mid.png') if style == 'deep' else ('stars-quiet.png',)):
             field.alpha_composite(images[name])
         images['field-' + style + '.png'] = field.convert('RGB')
+    for index, sprite in enumerate(sprites(images['stars-near.png'], *NEAR_STAR_BOXES), 1):
+        images[f'stars-near/{index:02}.png'] = sprite
     # Preserve installed branding. Only the independent runtime scene uses masks.
     for name in ('event-horizon.png', 'twinkle.png', 'comet.png', 'meteor.png'):
         original = images[name]
         image = Image.new('RGBA', original.size)
         image.putdata([(max(r, g, b),) * 3 + (a,) for r, g, b, a in original.getdata()])
         images[name] = image
-    images['nebula.png'] = nebula('primary')
-    images['nebula-secondary.png'] = nebula('secondary')
+    images['event-horizon.png'], = sprites(images['event-horizon.png'], EVENT_HORIZON_BOX)
+    # The blurred clouds are smooth enough for a third of the texels.
+    for part, name in (('primary', 'nebula.png'), ('secondary', 'nebula-secondary.png')):
+        small = nebula(part).resize((256, 144), Image.Resampling.BOX)
+        images[name], = sprites(small, NEBULA_BOXES[part])
     face = font(64)
     for value in [f"{n:02}" for n in range(60)] + [str(n) for n in range(1, 10)]:
         image = Image.new("RGBA", (80, 90))
@@ -244,9 +277,9 @@ def build(output):
     colon = Image.new("RGBA", (18, 90))
     ImageDraw.Draw(colon).text((9, 18), ":", font=face, anchor="mt", fill=FROST+(89,))
     images["clock/colon.png"] = colon
-    background_sources = {"stars-far.png", "stars-mid.png", "stars-quiet.png"}
+    intermediates = {"stars-far.png", "stars-mid.png", "stars-near.png", "stars-quiet.png"}
     for relative, image in images.items():
-        if relative in background_sources:
+        if relative in intermediates:
             continue
         path = media / relative
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -276,7 +309,7 @@ def build(output):
         draw.text((x, 312), char, font=face, fill=FROST+(255,))
         x += draw.textlength(char, font=face) + 14
     fanart.convert("RGB").save(output / "fanart.jpg", quality=95, subsampling=0)
-    return len(images) - len(background_sources) + 2
+    return len(images) - len(intermediates) + 2
 
 
 if __name__ == "__main__":

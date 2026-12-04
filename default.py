@@ -1,47 +1,44 @@
 """Starlight screensaver. Kodi animates the scene; Python schedules rare events."""
 
-import random
-import re
 import time
 
 import xbmc
 import xbmcaddon
 import xbmcgui
 
+_HEX = frozenset("0123456789ABCDEF")
+
+
+def _colour(value, fallback):
+    return value if len(value) == 6 and _HEX.issuperset(value) else fallback
+
 
 class StarlightWindow(xbmcgui.WindowXML):
     def __init__(self, *args):
         self.stopped = False
-        self.ready = False
+        self.shown = False
 
-    def onInit(self):
-        if self.stopped:
-            self.close()
-            return
+    def configure(self, addon):
+        """Set every scene property before show() so the first frame is complete."""
         home = xbmcgui.Window(10000)
-        accent = home.getProperty("Starlight.Theme.Accent").upper()
-        second = home.getProperty("Starlight.Theme.Accent2").upper()
-        peak = home.getProperty("Starlight.Theme.FocusGlow").upper()
-        if not re.fullmatch(r"[0-9A-F]{6}", accent):
-            accent = "F5C27A"
-        if not re.fullmatch(r"[0-9A-F]{6}", second):
-            second = accent
-        if not re.fullmatch(r"[0-9A-F]{6}", peak):
-            peak = second
+        accent = _colour(home.getProperty("Starlight.Theme.Accent").upper(), "F5C27A")
+        second = _colour(home.getProperty("Starlight.Theme.Accent2").upper(), accent)
+        peak = _colour(home.getProperty("Starlight.Theme.FocusGlow").upper(), second)
         self.setProperty("starlight.accent", "FF" + accent)
         self.setProperty("starlight.accent2", "FF" + second)
         self.setProperty("starlight.accent3", "FF" + peak)
-        addon = xbmcaddon.Addon()
         self.deep = addon.getSettingInt("style") == 0
         self.ambient = addon.getSettingBool("ambient_effects")
         self.setProperty("starlight.style", "deep" if self.deep else "quiet")
         self.setProperty("starlight.clock", "true" if addon.getSettingBool("show_clock") else "")
         self.setProperty("starlight.ambient", "true" if self.ambient else "")
-        self.ready = True
 
     def stop(self):
+        """Close once. Kodi's close() goes back from the window saved by show()."""
         self.stopped = True
-        self.close()
+        if self.shown:
+            self.shown = False
+            self.close()
 
     def onAction(self, action):
         self.stop()
@@ -66,37 +63,44 @@ def run():
     addon = xbmcaddon.Addon()
     window = StarlightWindow("screensaver-starlight.xml", addon.getAddonInfo("path"),
                              "Default", "1080i")
+    window.configure(addon)
     monitor = ScreensaverMonitor(window)
-    rng = random.Random()
-    events = None
+    events = {}
     try:
         window.show()
-        while not window.stopped and not monitor.abortRequested():
+        window.shown = True
+        next_deadline = 0.0
+        if window.ambient:
+            import random
+            rng = random.Random()
+            events["starlight.comet"] = {"interval": (150, 270) if window.deep else (240, 420),
+                                         "duration": 12, "until": 0}
+            if window.deep:
+                events["starlight.shower"] = {"interval": (360, 600), "duration": 5, "until": 0}
             now = time.monotonic()
-            if window.ready and window.ambient:
-                if events is None:
-                    events = {
-                        "starlight.comet": {"interval": (150, 270) if window.deep else (240, 420),
-                                            "duration": 12, "until": 0},
-                    }
-                    if window.deep:
-                        events["starlight.shower"] = {"interval": (360, 600), "duration": 5, "until": 0}
-                    for event in events.values():
-                        event["next"] = now + rng.uniform(*event["interval"])
-                for prop, event in events.items():
-                    if event["until"] and now >= event["until"]:
-                        window.clearProperty(prop)
-                        event["until"] = 0
-                    if now >= event["next"]:
-                        choices = ("upper", "lower") if prop == "starlight.comet" else ("3", "4")
-                        window.setProperty(prop, rng.choice(choices))
-                        event["until"] = now + event["duration"]
-                        event["next"] = now + rng.uniform(*event["interval"])
-            if monitor.waitForAbort(0.25):
+            for event in events.values():
+                event["next"] = now + rng.uniform(*event["interval"])
+        while not window.stopped and not monitor.abortRequested():
+            if events:
+                now = time.monotonic()
+                if now >= next_deadline:
+                    for prop, event in events.items():
+                        if event["until"] and now >= event["until"]:
+                            window.clearProperty(prop)
+                            event["until"] = 0
+                        if now >= event["next"]:
+                            choices = ("upper", "lower") if prop == "starlight.comet" else ("3", "4")
+                            window.setProperty(prop, rng.choice(choices))
+                            event["until"] = now + event["duration"]
+                            event["next"] = now + rng.uniform(*event["interval"])
+                    next_deadline = min(deadline for event in events.values()
+                                        for deadline in (event["next"], event["until"]) if deadline)
+            if monitor.waitForAbort(0.1):
                 break
     finally:
-        for prop in ("starlight.comet", "starlight.shower"):
-            window.clearProperty(prop)
+        for prop, event in events.items():
+            if event["until"]:
+                window.clearProperty(prop)
         window.stop()
 
 

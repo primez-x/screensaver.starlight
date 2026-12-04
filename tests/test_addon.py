@@ -81,8 +81,11 @@ class PackageTests(unittest.TestCase):
             self.assertTrue(path.is_file())
             with Image.open(path) as image:
                 self.assertEqual(image.mode, 'RGB')
-        layers = [node.text for node in window.iter('texture') if node.text.startswith('stars-')]
-        self.assertLessEqual(len(layers), 1)
+        # Blended stars are tight sprites, never another full-screen layer.
+        star_area = sum(int(control.findtext('width')) * int(control.findtext('height'))
+                        for control in window.iter('control')
+                        if control.findtext('texture', '').startswith('stars-'))
+        self.assertLess(star_area, 1920 * 1080 // 4)
 
     def test_scene_contract(self):
         window = ET.parse(WINDOW).getroot()
