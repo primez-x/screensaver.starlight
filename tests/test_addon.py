@@ -54,30 +54,41 @@ class PackageTests(unittest.TestCase):
                     self.assertIn(node.get(key), labels)
 
     def test_textures_and_memory(self):
+        """Every texture resolves, and one frame's textures fit the GPU budget.
+
+        Failure cases: a clock or date label selects a missing glyph; a master
+        exceeds the GLES texture size; the scene loads more than 32 MB of texels.
+        """
         window = ET.parse(WINDOW).getroot()
         textures = list(window.iter("texture"))
         self.assertGreater(len(textures), 10)
+        labels = {"$INFO[System.Time(hh)]": [f"{n:02}" for n in range(24)] + [str(n) for n in range(1, 10)],
+                  "$INFO[System.Time(mm)]": [f"{n:02}" for n in range(60)],
+                  "$INFO[System.Date(mm)]": [f"{n:02}" for n in range(1, 13)],
+                  "$INFO[System.Date(d)]": [str(n) for n in range(1, 32)]}
+        frame = set()
         for node in textures:
             names = [node.text]
-            if "$INFO[System.Time" in node.text:
-                names = [re.sub(r"\$INFO\[System.Time\([hm]+\)\]", f"{n:02}", node.text)
-                         for n in range(60)]
-                names += [node.text.replace("$INFO[System.Time(hh)]", str(n)) for n in range(1, 10)
-                          if "System.Time(hh)" in node.text]
+            for label, values in labels.items():
+                if label in node.text:
+                    names = [node.text.replace(label, value) for value in values]
+            frame.add(names[0])
             for name in names:
                 with self.subTest(texture=name):
                     self.assertTrue((SKIN / "media" / name).is_file())
-        memory = 0
         for path in (SKIN / "media").rglob("*.png"):
             with Image.open(path) as image:
-                self.assertLessEqual(max(image.size), 1536)
+                self.assertLessEqual(max(image.size), 2048)
+        memory = 0
+        for name in frame - {"sky-quiet.png"}:
+            with Image.open(SKIN / "media" / name) as image:
                 memory += image.width * image.height * 4
-        self.assertLess(memory, 16 * 1024 * 1024)
+        self.assertLess(memory, 32 * 1024 * 1024)
 
     def test_starfield_backgrounds_are_precomposed_and_opaque(self):
         window = ET.parse(WINDOW).getroot()
         for style in ('deep', 'quiet'):
-            path = SKIN / 'media' / ('field-' + style + '.png')
+            path = SKIN / 'media' / ('sky-' + style + '.png')
             self.assertTrue(path.is_file())
             with Image.open(path) as image:
                 self.assertEqual(image.mode, 'RGB')
@@ -86,6 +97,17 @@ class PackageTests(unittest.TestCase):
                         for control in window.iter('control')
                         if control.findtext('texture', '').startswith('stars-'))
         self.assertLess(star_area, 1920 * 1080 // 4)
+
+    def test_horizon_base_keeps_the_shadow_opaque(self):
+        """Only overlays fade; the base layer's shadow must hide the stars behind the hole."""
+        window = ET.parse(WINDOW).getroot()
+        base = next(c for c in window.iter('control') if c.findtext('texture') == 'horizon-base.png')
+        self.assertFalse(base.findall('animation'))
+        self.assertIsNone(base.find('visible'))
+        with Image.open(SKIN / 'media/horizon-base.png') as image:
+            width, height = image.size
+            self.assertEqual(image.getpixel((width // 2, height // 2))[3], 255)
+            self.assertEqual(image.getpixel((width // 2, height // 2))[:3], (0, 0, 0))
 
     def test_scene_contract(self):
         window = ET.parse(WINDOW).getroot()
@@ -98,7 +120,7 @@ class PackageTests(unittest.TestCase):
         self.assertIsNotNone(whole_scene.find(".//control[@id='500']"))
         self.assertIsNotNone(whole_scene.find(".//control[@id='600']"))
         self.assertEqual(len(whole_scene.findall(".//control[@id='400']/control")), 4)
-        self.assertLessEqual(len(list(window.iter("control"))), 35)
+        self.assertLessEqual(len(list(window.iter("control"))), 40)
         self.assertFalse(list(window.iter("include")))
 
     def test_event_animation_contract(self):

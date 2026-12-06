@@ -31,13 +31,13 @@ msgid "Ambient effects"
 msgstr ""
 
 msgctxt "#32010"
-msgid "Deep field adds three star layers, a planet orbit and rare meteor showers. Quiet sky has fewer stars and an occasional comet."
+msgid "Deep field adds the Milky Way, bright parallax stars, a planet orbit and rare meteor showers. Quiet sky has fewer stars and an occasional comet."
 msgstr ""
 
 msgctxt "#32011"
-msgid "Show a faint clock that drifts across the sky. Disable this setting to hide the clock."
+msgid "Show a faint clock and date that drift across the sky. Disable this setting to hide them."
 msgstr ""
 
 msgctxt "#32012"
-msgid "Show comets, meteor showers, star twinkles, parallax and the planet orbit. Disable this setting to keep only slow scene drift."
+msgid "Show the flowing accretion disk, comets, meteor showers, star twinkles, parallax and the planet orbit. Disable this setting to keep only slow scene drift."
 msgstr ""

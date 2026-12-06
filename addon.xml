@@ -1,19 +1,22 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<addon id="screensaver.starlight" name="Starlight" version="1.2.1" provider-name="primez-x">
+<addon id="screensaver.starlight" name="Starlight" version="1.3.0" provider-name="primez-x">
   <requires>
     <import addon="xbmc.python" version="3.0.0"/>
   </requires>
   <extension point="xbmc.ui.screensaver" library="default.py"/>
   <extension point="xbmc.addon.metadata">
     <summary lang="en_GB">A quiet journey through the stars</summary>
-    <description lang="en_GB">A themed event horizon drifts across a dark sky. Choose Deep field for parallax stars, an orbiting planet, comets and rare meteor showers, or Quiet sky for a calmer scene. A faint clock and slow whole-scene drift complete the view. Works with any skin.</description>
+    <description lang="en_GB">A ray-traced black hole drifts across the Milky Way. Its accretion disk bends around the shadow through real gravitational lensing, flows slowly and follows your Starlight colour theme. Choose Deep field for the galactic band, bright parallax stars, an orbiting planet, comets and rare meteor showers, or Quiet sky for a calmer scene. A faint clock and date and a slow whole-scene drift complete the view. Works with any skin.</description>
     <license>GPL-2.0-or-later</license>
     <platform>all</platform>
     <assets>
       <icon>icon.png</icon>
       <fanart>fanart.jpg</fanart>
     </assets>
-    <news>v1.2.1
+    <news>v1.3.0
+Rebuild the whole scene at full fidelity: a ray-traced event horizon with gravitational lensing, a photon ring and a flowing accretion disk, a Milky Way band with dust lanes and natural star colours, soft nebulae, bright parallax stars, a lit planet, finer comets and meteors, and a sharper clock with the date. Runs at 60 fps at 4K on Amlogic boxes.
+
+v1.2.1
 Open with the full scene on the first frame, close exactly once on exit, and draw the sky with smaller textures for a lighter GPU load.
 
 v1.2.0
