@@ -75,8 +75,11 @@ def run():
         window.show()
         window.shown = True
         next_deadline = 0.0
-        if window.ambient and window.deep:
-            events["starlight.shower"] = {"interval": (360, 600), "duration": 5, "until": 0}
+        if window.ambient:
+            events["starlight.comet"] = {"interval": (150, 270) if window.deep else (240, 420),
+                                         "duration": 12, "until": 0}
+            if window.deep:
+                events["starlight.shower"] = {"interval": (360, 600), "duration": 5, "until": 0}
             now = time.monotonic()
             for event in events.values():
                 event["next"] = now + rng.uniform(*event["interval"])
@@ -89,7 +92,8 @@ def run():
                             window.clearProperty(prop)
                             event["until"] = 0
                         if now >= event["next"]:
-                            window.setProperty(prop, rng.choice(("3", "4")))
+                            choices = ("upper", "lower") if prop == "starlight.comet" else ("3", "4")
+                            window.setProperty(prop, rng.choice(choices))
                             event["until"] = now + event["duration"]
                             event["next"] = now + rng.uniform(*event["interval"])
                     next_deadline = min(deadline for event in events.values()

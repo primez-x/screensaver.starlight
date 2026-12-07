@@ -164,6 +164,39 @@
         <animation effect="slide" start="360,0" end="-360,0" time="460000" condition="!String.IsEmpty(Window.Property(starlight.flipx))" pulse="true">Conditional</animation>
         <animation effect="slide" start="0,-368" end="0,368" time="344000" condition="String.IsEmpty(Window.Property(starlight.flipy))" pulse="true">Conditional</animation>
         <animation effect="slide" start="0,368" end="0,-368" time="344000" condition="!String.IsEmpty(Window.Property(starlight.flipy))" pulse="true">Conditional</animation>
+        <control type="group" id="501">
+          <description>Polar jets along the disk axis, behind the shadow: a flickering beam and knots of plasma that shoot outward</description>
+          <animation effect="rotate" start="18" end="18" center="1253,540" time="1" condition="true">Conditional</animation>
+          <control type="image" id="502">
+            <left>1221</left><top>100</top><width>64</width><height>880</height>
+            <texture>jet.png</texture>
+            <colordiffuse>$INFO[Window.Property(starlight.accent2)]</colordiffuse>
+            <animation effect="fade" start="55" end="100" time="1900" condition="!String.IsEmpty(Window.Property(starlight.ambient))" pulse="true" tween="sine" easing="inout">Conditional</animation>
+            <animation effect="fade" start="100" end="80" time="5300" condition="!String.IsEmpty(Window.Property(starlight.ambient))" pulse="true" tween="sine" easing="inout">Conditional</animation>
+          </control>
+          <control type="image" id="503">
+            <left>1241</left><top>504</top><width>24</width><height>72</height>
+            <texture>knot.png</texture>
+            <colordiffuse>$INFO[Window.Property(starlight.accent2)]</colordiffuse>
+            <visible>!String.IsEmpty(Window.Property(starlight.ambient))</visible>
+            <animation type="Conditional" condition="true" loop="true">
+              <effect type="slide" start="0,0" end="0,-400" time="4600" tween="quadratic" easing="in"/>
+              <effect type="fade" start="0" end="100" time="500"/>
+              <effect type="fade" start="100" end="0" delay="500" time="4100"/>
+            </animation>
+          </control>
+          <control type="image" id="504">
+            <left>1241</left><top>504</top><width>24</width><height>72</height>
+            <texture>knot.png</texture>
+            <colordiffuse>$INFO[Window.Property(starlight.accent2)]</colordiffuse>
+            <visible>!String.IsEmpty(Window.Property(starlight.ambient))</visible>
+            <animation type="Conditional" condition="true" loop="true">
+              <effect type="slide" start="0,0" end="0,400" delay="1700" time="4200" tween="quadratic" easing="in"/>
+              <effect type="fade" start="0" end="100" delay="1700" time="450"/>
+              <effect type="fade" start="100" end="0" delay="2150" time="3750"/>
+            </animation>
+          </control>
+        </control>
         <control type="image" id="510">
           <description>Calm disk, glow and the opaque shadow; never fades</description>
           <left>917</left><top>330</top><width>672</width><height>420</height>
@@ -175,20 +208,70 @@
           <left>917</left><top>330</top><width>672</width><height>420</height>
           <texture>horizon-flow-a.png</texture>
           <colordiffuse>$INFO[Window.Property(starlight.accent)]</colordiffuse>
-          <animation effect="fade" start="100" end="0" time="9000" condition="!String.IsEmpty(Window.Property(starlight.ambient))" pulse="true" tween="sine" easing="inout">Conditional</animation>
+          <animation effect="fade" start="100" end="0" time="3800" condition="!String.IsEmpty(Window.Property(starlight.ambient))" pulse="true" tween="sine" easing="inout">Conditional</animation>
         </control>
         <control type="image" id="512">
           <left>917</left><top>330</top><width>672</width><height>420</height>
           <texture>horizon-flow-b.png</texture>
           <colordiffuse>$INFO[Window.Property(starlight.accent)]</colordiffuse>
           <visible>!String.IsEmpty(Window.Property(starlight.ambient))</visible>
-          <animation effect="fade" start="0" end="100" time="9000" condition="true" pulse="true" tween="sine" easing="inout">Conditional</animation>
+          <animation effect="fade" start="0" end="100" time="3800" condition="true" pulse="true" tween="sine" easing="inout">Conditional</animation>
         </control>
         <control type="image" id="513">
           <description>White-hot inner disk and photon ring, untinted</description>
           <left>917</left><top>330</top><width>672</width><height>420</height>
           <texture>horizon-core.png</texture>
-          <animation effect="fade" start="100" end="72" time="13000" condition="!String.IsEmpty(Window.Property(starlight.ambient))" pulse="true" tween="sine" easing="inout">Conditional</animation>
+          <animation effect="fade" start="100" end="76" time="2300" condition="!String.IsEmpty(Window.Property(starlight.ambient))" pulse="true" tween="sine" easing="inout">Conditional</animation>
+          <animation effect="fade" start="88" end="100" time="3700" condition="!String.IsEmpty(Window.Property(starlight.ambient))" pulse="true" tween="sine" easing="inout">Conditional</animation>
+        </control>
+        <control type="group" id="505">
+          <description>White-hot clumps orbit inside the disk on Kepler periods (inner laps fastest), in the disk plane</description>
+          <visible>!String.IsEmpty(Window.Property(starlight.ambient))</visible>
+          <animation effect="rotate" start="18" end="18" center="1253,540" time="1" condition="true">Conditional</animation>
+          <control type="image" id="506">
+            <left>1240</left><top>527</top><width>26</width><height>26</height>
+            <texture>hotspot.png</texture>
+            <animation effect="fade" start="100" end="100" time="1" condition="true">Conditional</animation>
+            <animation type="Conditional" condition="!String.IsEmpty(Window.Property(starlight.ambient))" loop="true">
+              <effect type="slide" start="-74,0" end="74,0" time="3000" tween="sine" easing="inout"/>
+              <effect type="slide" start="0,0" end="-148,0" delay="3000" time="3000" tween="sine" easing="inout"/>
+              <effect type="slide" start="0,0" end="0,13" time="1500" tween="sine" easing="out"/>
+              <effect type="slide" start="0,0" end="0,-13" delay="1500" time="1500" tween="sine" easing="in"/>
+              <effect type="slide" start="0,0" end="0,-13" delay="3000" time="1500" tween="sine" easing="out"/>
+              <effect type="slide" start="0,0" end="0,13" delay="4500" time="1500" tween="sine" easing="in"/>
+            </animation>
+          </control>
+          <control type="image" id="507">
+            <left>1236</left><top>523</top><width>34</width><height>34</height>
+            <texture>hotspot.png</texture>
+            <animation effect="fade" start="85" end="85" time="1" condition="true">Conditional</animation>
+            <animation type="Conditional" condition="!String.IsEmpty(Window.Property(starlight.ambient))" loop="true">
+              <effect type="slide" start="-100,0" end="100,0" time="4750" tween="sine" easing="inout"/>
+              <effect type="slide" start="0,0" end="-200,0" delay="4750" time="4750" tween="sine" easing="inout"/>
+              <effect type="slide" start="0,0" end="0,17" time="2375" tween="sine" easing="out"/>
+              <effect type="slide" start="0,0" end="0,-17" delay="2375" time="2375" tween="sine" easing="in"/>
+              <effect type="slide" start="0,0" end="0,-17" delay="4750" time="2375" tween="sine" easing="out"/>
+              <effect type="slide" start="0,0" end="0,17" delay="7125" time="2375" tween="sine" easing="in"/>
+            </animation>
+          </control>
+          <control type="image" id="508">
+            <left>1231</left><top>518</top><width>44</width><height>44</height>
+            <texture>hotspot.png</texture>
+            <animation effect="fade" start="70" end="70" time="1" condition="true">Conditional</animation>
+            <animation type="Conditional" condition="!String.IsEmpty(Window.Property(starlight.ambient))" loop="true">
+              <effect type="slide" start="-137,0" end="137,0" time="7600" tween="sine" easing="inout"/>
+              <effect type="slide" start="0,0" end="-274,0" delay="7600" time="7600" tween="sine" easing="inout"/>
+              <effect type="slide" start="0,0" end="0,24" time="3800" tween="sine" easing="out"/>
+              <effect type="slide" start="0,0" end="0,-24" delay="3800" time="3800" tween="sine" easing="in"/>
+              <effect type="slide" start="0,0" end="0,-24" delay="7600" time="3800" tween="sine" easing="out"/>
+              <effect type="slide" start="0,0" end="0,24" delay="11400" time="3800" tween="sine" easing="in"/>
+            </animation>
+          </control>
+        </control>
+        <control type="image" id="514">
+          <description>The shadow again, minus the near disk: hides the far half of each hot spot orbit</description>
+          <left>917</left><top>330</top><width>672</width><height>420</height>
+          <texture>horizon-front.png</texture>
         </control>
         <control type="group" id="520">
           <description>Orbits in the disk plane: tilted with the disk, prograde, an ellipse per body (one looping animation keeps both axes in phase)</description>
@@ -221,6 +304,30 @@
           </animation>
           </control>
         </control>
+      </control>
+      <control type="image" id="350">
+        <left>154</left><top>216</top><width>560</width><height>28</height>
+        <texture>comet.png</texture>
+        <colordiffuse>$INFO[Window.Property(starlight.accent3)]</colordiffuse>
+        <visible>String.IsEqual(Window.Property(starlight.comet),upper)</visible>
+        <animation effect="slide" start="0,0" end="-1200,485" time="12000" reversible="false">Visible</animation>
+        <animation type="Visible" reversible="false">
+          <effect type="fade" start="0" end="100" time="600"/>
+          <effect type="fade" start="100" end="0" time="1600" delay="10400"/>
+        </animation>
+        <animation effect="rotate" start="-158" end="-158" center="700,230" time="1" condition="true">Conditional</animation>
+      </control>
+      <control type="image" id="360">
+        <left>1450</left><top>952</top><width>256</width><height>16</height>
+        <texture>comet.png</texture>
+        <colordiffuse>$INFO[Window.Property(starlight.accent3)]</colordiffuse>
+        <visible>String.IsEqual(Window.Property(starlight.comet),lower)</visible>
+        <animation effect="slide" start="0,0" end="-1300,-473" time="12000" reversible="false">Visible</animation>
+        <animation type="Visible" reversible="false">
+          <effect type="fade" start="0" end="85" time="600"/>
+          <effect type="fade" start="100" end="0" time="1600" delay="10400"/>
+        </animation>
+        <animation effect="rotate" start="-200" end="-200" center="1700,960" time="1" condition="true">Conditional</animation>
       </control>
       <control type="group" id="400">
         <description>Rare, faint meteor showers</description>

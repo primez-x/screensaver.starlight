@@ -120,7 +120,7 @@ class PackageTests(unittest.TestCase):
         self.assertIsNotNone(whole_scene.find(".//control[@id='500']"))
         self.assertIsNotNone(whole_scene.find(".//control[@id='600']"))
         self.assertEqual(len(whole_scene.findall(".//control[@id='400']/control")), 4)
-        self.assertLessEqual(len(list(window.iter("control"))), 40)
+        self.assertLessEqual(len(list(window.iter("control"))), 52)
         self.assertFalse(list(window.iter("include")))
 
     def test_event_animation_contract(self):

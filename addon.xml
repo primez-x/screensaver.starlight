@@ -6,7 +6,7 @@
   <extension point="xbmc.ui.screensaver" library="default.py"/>
   <extension point="xbmc.addon.metadata">
     <summary lang="en_GB">A quiet journey through the stars, safe for OLED screens</summary>
-    <description lang="en_GB">A ray-traced black hole glides through a dark, sparse star field. Its accretion disk bends around the shadow through real gravitational lensing, flows slowly and follows your Starlight colour theme. The screen stays true black almost everywhere, and every lit element keeps moving on its own path, so the screensaver also protects OLED panels from burn-in. Choose Deep field for a faint nebula, twinkling near stars, an orbiting planet and rare meteor showers, or Quiet sky for only the stars and the event horizon. A dim clock and date complete the view. Works with any skin.</description>
+    <description lang="en_GB">A ray-traced black hole glides through a dark star field. Its accretion disk bends around the shadow through real gravitational lensing, churns with hot spots that orbit on Kepler periods, and launches flickering polar jets, all in your Starlight colour theme. The screen stays true black almost everywhere, and every lit element keeps moving on its own path, so the screensaver also protects OLED panels from burn-in. Choose Deep field for the dark Milky Way and its dust, faint nebulae, twinkling near stars, an orbiting planet, comets and rare meteor showers, or Quiet sky for a calmer scene. A dim clock and date complete the view. Works with any skin.</description>
     <license>GPL-2.0-or-later</license>
     <platform>all</platform>
     <assets>
@@ -14,7 +14,7 @@
       <fanart>fanart.jpg</fanart>
     </assets>
     <news>v1.4.0
-Rework the scene for OLED screens and burn-in protection: true black, sparse crisp stars, a smaller and calmer event horizon, and faint nebulae. Every lit element now glides on its own path from a random starting corner. Near stars twinkle and drift, and a planet and a small star orbit the horizon in the plane of its disk. Comets are retired, and the clock is dimmer and roams the left of the screen.
+Rework the scene for OLED screens and burn-in protection: true black, sparse crisp stars, a dark Milky Way with dust lanes, and faint nebulae. Every lit element now glides on its own path from a random starting corner. The accretion disk churns with orbiting hot spots that pass behind the shadow, polar jets flicker and fire knots of plasma, near stars twinkle and drift, and a planet and a small star orbit in the plane of the disk. The clock is dimmer and roams the left of the screen.
 
 v1.3.0
 Rebuild the whole scene at full fidelity: a ray-traced event horizon with gravitational lensing, a photon ring and a flowing accretion disk, a Milky Way band with dust lanes and natural star colours, soft nebulae, bright parallax stars, a lit planet, finer comets and meteors, and a sharper clock with the date. Runs at 60 fps at 4K on Amlogic boxes.

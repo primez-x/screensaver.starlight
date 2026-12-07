@@ -6,7 +6,8 @@ Failure cases:
   ambient effects are on;
 - a glide has no mirrored twin, so every launch starts in the same corner;
 - two layers share a glide period, so the layout repeats;
-- the clock path meets the event horizon or its orbits, or either leaves the screen;
+- the clock path meets the event horizon, its orbits or its jets, or the horizon
+  and its orbits leave the screen (the jets may run off the edge);
 - the near stars do not twinkle, or the planet does not orbit.
 """
 
@@ -84,8 +85,8 @@ class MotionTests(unittest.TestCase):
             if control.get("type") != "image":
                 continue
             visibility = " ".join(node.findtext("visible", "") for node in self.scene.chain(control))
-            if "shower" in visibility:
-                continue  # meteors cross the sky in seconds
+            if "shower" in visibility or "comet" in visibility:
+                continue  # comets and meteors cross the sky in seconds
             with self.subTest(control=control.get("id"), texture=control.findtext("texture")):
                 self.assertGreaterEqual(self.scene.amplitude(control, "x"), 20)
                 self.assertGreaterEqual(self.scene.amplitude(control, "y"), 12)
@@ -167,6 +168,14 @@ class MotionTests(unittest.TestCase):
                            for node in clock.findall("control"))
         clock_travel = {axis: scene.amplitude(clock, axis) + drift[axis] for axis in "xy"}
         self.assertLessEqual(right + clock_travel["x"] + 40, hole[0] - travel["x"])
+        jets = scene.by_id["501"]
+        tilt = math.radians(float(jets.find("animation[@effect='rotate']").get("end")))
+        for jet in jets.findall("control"):
+            if jet.findtext("texture") != "jet.png":
+                continue
+            width, height = float(jet.findtext("width")), float(jet.findtext("height"))
+            jet_left = scene.offset(jet)[0] + width / 2 - (height / 2 * math.sin(tilt) + width / 2 * math.cos(tilt))
+            self.assertLessEqual(right + clock_travel["x"] + 40, jet_left - travel["x"])
         self.assertGreaterEqual(top - clock_travel["y"], 0)
         self.assertLessEqual(bottom + clock_travel["y"], SCREEN[1])
 
