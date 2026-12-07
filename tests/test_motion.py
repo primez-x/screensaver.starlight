@@ -8,7 +8,7 @@ Failure cases:
 - two layers share a glide period, so the layout repeats;
 - the clock path meets the event horizon, its orbits or its jets, or the horizon
   and its orbits leave the screen (the jets may run off the edge);
-- the near stars do not twinkle, or the planet does not orbit.
+- the near stars do not twinkle, a star crosses the shadow, or no star carries a planet.
 """
 
 import math
@@ -123,32 +123,54 @@ class MotionTests(unittest.TestCase):
         self.assertGreaterEqual(len(periods), 10)
         self.assertEqual(len(periods), len(set(periods)))
 
+    def hole_centre(self):
+        hole = next(node for node in self.scene.root.iter("control")
+                    if node.findtext("texture") == "horizon-base.png")
+        left, top = self.scene.offset(hole)
+        return left + int(hole.findtext("width")) / 2, top + int(hole.findtext("height")) / 2
+
+    def orbits(self):
+        """(tilt, loop control, R, r, centre offset c, body radius) for each star orbit round the hole."""
+        centre = self.hole_centre()
+        found = []
+        for plane in self.scene.by_id["520"].findall("control"):
+            tilt = math.radians(float(plane.find("animation[@effect='rotate']").get("end")))
+            for body in plane.iter("control"):
+                loop = body.find("animation[@loop='true']")
+                if loop is None or body.findtext("texture") == "planet.png":
+                    continue
+                effects = loop.findall("effect")
+                star = body if body.get("type") == "image" else next(
+                    node for node in body.findall("control") if node.findtext("texture") == "sun.png")
+                left, top = self.scene.offset(star)
+                size = int(star.findtext("width")) / 2
+                if body.get("type") == "group":  # the star's own planet widens the body
+                    planet = body.find("control[@id]/animation[@loop='true']/effect")
+                    size += abs(pair(planet.get("start"))[0]) + 5
+                found.append((tilt, loop, abs(pair(effects[0].get("start"))[0]),
+                              max(abs(pair(node.get("end"))[1]) for node in effects),
+                              left + int(star.findtext("width")) / 2 - centre[0],
+                              top + int(star.findtext("height")) / 2 - centre[1], size))
+        return found
+
     def horizon_box(self):
         """Screen box of the horizon and its orbits at rest, before any glide."""
         hole = next(node for node in self.scene.root.iter("control")
                     if node.findtext("texture") == "horizon-base.png")
         left, top = self.scene.offset(hole)
-        width, height = int(hole.findtext("width")), int(hole.findtext("height"))
+        width = int(hole.findtext("width"))
         with Image.open(SKIN / "media/horizon-base.png") as image:
             scale = width / image.width
             box = image.getchannel("A").point(lambda a: 255 if a > 12 else 0).getbbox()
         box = [left + box[0] * scale, top + box[1] * scale, left + box[2] * scale, top + box[3] * scale]
-        centre = (left + width / 2, top + height / 2)
-        orbit = self.scene.by_id["520"]
-        tilt = math.radians(float(orbit.find("animation[@effect='rotate']").get("end")))
-        for body in orbit.findall("control"):
-            effects = body.findall("animation/effect[@type='slide']")
-            radius_x = abs(pair(effects[0].get("start"))[0])
-            radius_y = max(abs(pair(node.get("end"))[1]) for node in effects)
-            size = int(body.findtext("width")) / 2
-            half_x = math.hypot(radius_x * math.cos(tilt), radius_y * math.sin(tilt)) + size
-            half_y = math.hypot(radius_x * math.sin(tilt), radius_y * math.cos(tilt)) + size
-            body_x = self.scene.offset(body)[0] + size
-            body_y = self.scene.offset(body)[1] + size
-            self.assertAlmostEqual(body_x, centre[0], delta=1)
-            self.assertAlmostEqual(body_y, centre[1], delta=1)
-            box = [min(box[0], centre[0] - half_x), min(box[1], centre[1] - half_y),
-                   max(box[2], centre[0] + half_x), max(box[3], centre[1] + half_y)]
+        cx, cy = self.hole_centre()
+        for tilt, _, radius_x, radius_y, offset_x, offset_y, size in self.orbits():
+            self.assertEqual(offset_y, 0)
+            for step in range(360):
+                u = math.radians(step)
+                x, y = offset_x + radius_x * math.cos(u), radius_y * math.sin(u)
+                sx, sy = cx + x * math.cos(tilt) + y * math.sin(tilt), cy - x * math.sin(tilt) + y * math.cos(tilt)
+                box = [min(box[0], sx - size), min(box[1], sy - size), max(box[2], sx + size), max(box[3], sy + size)]
         return box
 
     def test_clock_and_horizon_paths_never_meet_and_stay_on_screen(self):
@@ -198,16 +220,31 @@ class MotionTests(unittest.TestCase):
             rhythms.add(fades[0].get("time"))
         self.assertEqual(len(rhythms), len(stars))
 
-    def test_bodies_orbit_the_horizon_in_the_disk_plane(self):
-        orbit = self.scene.by_id["520"]
-        self.assertTrue(re.search(r"^(\d+(\.\d+)?)$", orbit.find("animation[@effect='rotate']").get("end")))
-        bodies = orbit.findall("control")
-        self.assertGreaterEqual(len(bodies), 2)
+    def test_stars_orbit_the_horizon_and_one_carries_a_planet(self):
+        orbits = self.orbits()
+        self.assertGreaterEqual(len(orbits), 3)
+        self.assertGreaterEqual(len({round(tilt, 3) for tilt, *_ in orbits}), 3)
+        with Image.open(SKIN / "media/horizon-front.png") as image:
+            box = image.getchannel("A").point(lambda a: 255 if a > 128 else 0).getbbox()
+        shadow = max(box[2] - box[0], box[3] - box[1]) / 2
+        loops = []
+        for tilt, loop, radius_x, radius_y, offset_x, _, size in orbits:
+            # The star never crosses the shadow, so it never needs to pass behind the hole.
+            closest = min(math.hypot(offset_x + radius_x * math.cos(math.radians(step)),
+                                     radius_y * math.sin(math.radians(step))) for step in range(360))
+            self.assertGreater(closest, shadow + size)
+            self.assertNotEqual(offset_x, 0)  # off-centre, so the hole is nearer one end of the orbit
+            loops.append(loop)
+        planets = [node for node in self.scene.by_id["520"].iter("control")
+                   if node.findtext("texture") == "planet.png"]
+        self.assertEqual(len(planets), 1)
+        self.assertLessEqual(int(planets[0].findtext("width")), 12)
+        host = self.scene.parent[planets[0]]
+        self.assertIsNotNone(host.find("animation[@loop='true']"))
+        loops.append(planets[0].find("animation[@loop='true']"))
         periods = set()
-        for body in bodies:
-            animation = body.find("animation")
-            with self.subTest(body=body.get("id")):
-                self.assertEqual(animation.get("loop"), "true")
+        for animation in loops:
+            with self.subTest(period=animation.findall("effect")[0].get("time")):
                 self.assertIn("ambient", animation.get("condition"))
                 effects = animation.findall("effect")
                 self.assertTrue(all(effect.get("type") == "slide" for effect in effects))
@@ -216,8 +253,7 @@ class MotionTests(unittest.TestCase):
                 last = [sum(pair(effect.get("end"))[axis] for effect in effects) for axis in (0, 1)]
                 self.assertEqual(first, last)
             periods.add(max(int(node.get("delay", "0")) + int(node.get("time")) for node in effects))
-        self.assertEqual(len(periods), len(bodies))
-
+        self.assertEqual(len(periods), len(loops))
 
 if __name__ == "__main__":
     unittest.main()
