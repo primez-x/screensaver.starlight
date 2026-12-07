@@ -31,7 +31,7 @@ class ThemeTests(unittest.TestCase):
         tree = ET.parse(ROOT / 'resources/skins/Default/1080i/screensaver-starlight.xml')
         names = {'horizon-base.png', 'horizon-flow-a.png', 'horizon-flow-b.png', 'nebula.png',
                  'nebula-secondary.png', 'twinkle.png', 'comet.png', 'meteor.png',
-                 'jet.png', 'knot.png'}
+                 'jet.png', 'jet-b.png', 'jet-lensed.png', 'knot.png'}
         seen = set()
         for control in tree.iter('control'):
             name = control.findtext('texture')

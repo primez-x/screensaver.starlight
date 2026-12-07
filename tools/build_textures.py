@@ -19,7 +19,8 @@ MEDIA = Path("resources/skins/Default/media")
 FROST = (244, 247, 251)
 MASTERS = ("sky-deep.png", "sky-quiet.png", "nebula.png", "nebula-secondary.png",
            "horizon-base.png", "horizon-flow-a.png", "horizon-flow-b.png", "horizon-core.png",
-           "horizon-front.png", "hotspot.png", "jet.png", "knot.png", "sun.png",
+           "horizon-front.png", "hotspot.png", "jet.png", "jet-b.png", "jet-lensed.png", "knot.png",
+           "sun.png",
            "twinkle.png", "comet.png", "meteor.png", "planet.png")
 MONTHS = ("JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY",
           "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER")

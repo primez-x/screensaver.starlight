@@ -191,7 +191,11 @@ class MotionTests(unittest.TestCase):
         clock_travel = {axis: scene.amplitude(clock, axis) + drift[axis] for axis in "xy"}
         self.assertLessEqual(right + clock_travel["x"] + 40, hole[0] - travel["x"])
         jets = scene.by_id["501"]
-        tilt = math.radians(float(jets.find("animation[@effect='rotate']").get("end")))
+        # Precession and jitter add up when ambient effects run; the axis rests at its plain tilt otherwise.
+        turns = [(node.get("condition", ""), max(abs(float(node.get(key))) for key in ("start", "end")))
+                 for node in jets.findall("animation[@effect='rotate']")]
+        tilt = math.radians(max(sum(angle for condition, angle in turns if condition.startswith("!")),
+                                max(angle for condition, angle in turns if not condition.startswith("!"))))
         for jet in jets.findall("control"):
             if jet.findtext("texture") != "jet.png":
                 continue
