@@ -19,7 +19,7 @@ MEDIA = Path("resources/skins/Default/media")
 FROST = (244, 247, 251)
 MASTERS = ("sky-deep.png", "sky-quiet.png", "nebula.png", "nebula-secondary.png",
            "horizon-base.png", "horizon-flow-a.png", "horizon-flow-b.png", "horizon-core.png",
-           "twinkle.png", "comet.png", "meteor.png", "planet.png")
+           "twinkle.png", "meteor.png", "planet.png")
 MONTHS = ("JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY",
           "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER")
 # Clock geometry, shared with the window: glyph boxes meet at the colon centre.
@@ -63,14 +63,14 @@ def build(output):
     for index, box in enumerate(json.loads((ART / "stars-near.json").read_text()), 1):
         images[f"stars-near/{index:02}.png"] = near.crop(tuple(box))
     for minute in range(60):
-        images[f"clock/{minute:02}.png"] = glyphs(f"{minute:02}", DIGIT_BOX, 104, .58, "left")
+        images[f"clock/{minute:02}.png"] = glyphs(f"{minute:02}", DIGIT_BOX, 104, .34, "left")
     for hour in [f"{n:02}" for n in range(24)] + [str(n) for n in range(1, 10)]:
-        images[f"clock/h{hour}.png"] = glyphs(hour, DIGIT_BOX, 104, .58, "right")
-    images["clock/colon.png"] = glyphs(":", COLON_BOX, 104, .40, "centre")
+        images[f"clock/h{hour}.png"] = glyphs(hour, DIGIT_BOX, 104, .34, "right")
+    images["clock/colon.png"] = glyphs(":", COLON_BOX, 104, .24, "centre")
     for number, name in enumerate(MONTHS, 1):
-        images[f"date/m{number:02}.png"] = glyphs(name, DATE_BOX, 22, .42, "right", .34, 400)
+        images[f"date/m{number:02}.png"] = glyphs(name, DATE_BOX, 22, .26, "right", .34, 400)
     for day in range(1, 32):
-        images[f"date/d{day}.png"] = glyphs(str(day), DATE_BOX, 22, .42, "left", .34, 400)
+        images[f"date/d{day}.png"] = glyphs(str(day), DATE_BOX, 22, .26, "left", .34, 400)
     for relative, image in images.items():
         path = media / relative
         path.parent.mkdir(parents=True, exist_ok=True)

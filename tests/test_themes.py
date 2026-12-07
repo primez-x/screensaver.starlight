@@ -30,7 +30,7 @@ class ThemeTests(unittest.TestCase):
     def test_horizon_nebula_and_glows_have_theme_bindings(self):
         tree = ET.parse(ROOT / 'resources/skins/Default/1080i/screensaver-starlight.xml')
         names = {'horizon-base.png', 'horizon-flow-a.png', 'horizon-flow-b.png', 'nebula.png',
-                 'nebula-secondary.png', 'twinkle.png', 'comet.png', 'meteor.png'}
+                 'nebula-secondary.png', 'twinkle.png', 'meteor.png'}
         seen = set()
         for control in tree.iter('control'):
             name = control.findtext('texture')

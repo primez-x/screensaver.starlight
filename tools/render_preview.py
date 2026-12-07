@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Render neutral 1920x1080 XML layouts with Pillow, without a Kodi host.
 
-Positions and textures come from the shipped window. Slides and orbits are
-omitted. Constant rotations remain, and fades are evaluated at ``--time``
-seconds, so the horizon crossfade and the twinkles can be judged frame by frame. --events samples a comet and
-three meteors together for comparison with round 51, rather than a timed frame.
+Positions and textures come from the shipped window. Glides and orbits are
+omitted, so each layer sits at the centre of its path. Constant rotations of
+image controls remain, and fades, including group fades, are evaluated at
+``--time`` seconds, so the horizon crossfade and the twinkles can be judged
+frame by frame. --events samples a meteor shower rather than a timed frame.
 This approximation cannot prove Kodi animation behaviour or GPU performance.
 """
 
@@ -24,7 +25,6 @@ def render(style, *, events=False, clock=True, ambient=True, accent="F5C27A", ac
            accent3=None, time=0.0):
     properties = {"starlight.style": style, "starlight.clock": "true" if clock else "",
                   "starlight.ambient": "true" if ambient else "",
-                  "starlight.comet": "upper" if events and ambient else "",
                   "starlight.shower": "3" if events and ambient and style == "deep" else ""}
     accent2 = accent2 or accent
     properties.update({"starlight.accent": "FF" + accent, "starlight.accent2": "FF" + accent2,
@@ -36,6 +36,11 @@ def render(style, *, events=False, clock=True, ambient=True, accent="F5C27A", ac
     def visible(expression):
         if not expression or expression == "true":
             return True
+        if " + " in expression:
+            return all(visible(part) for part in expression.split(" + "))
+        empty = re.fullmatch(r"String.IsEmpty\(Window.Property\(([^)]+)\)\)", expression)
+        if empty:
+            return not properties.get(empty[1], "")
         equal = re.fullmatch(r"String.IsEqual\(Window.Property\(([^)]+)\),([^)]+)\)", expression)
         if equal:
             return properties.get(equal[1], "") == equal[2]
@@ -44,14 +49,30 @@ def render(style, *, events=False, clock=True, ambient=True, accent="F5C27A", ac
             return bool(properties.get(nonempty[1], ""))
         raise ValueError(f"Unsupported visibility condition: {expression}")
 
-    def control(node, offset=(0, 0)):
+    def faded(node):
+        """Opacity of the node's own fades at ``time``."""
+        opacity = 1.0
+        for animation in node.findall("animation"):
+            if animation.get("effect") != "fade" or animation.text != "Conditional" \
+                    or not visible(animation.get("condition")):
+                continue
+            start, end = float(animation.get("start")), float(animation.get("end"))
+            phase = 0.0
+            if animation.get("pulse") == "true":
+                period = float(animation.get("time")) / 1000
+                phase = (time % (2 * period)) / period
+                phase = (1 - math.cos(math.pi * (2 - phase if phase > 1 else phase))) / 2
+            opacity *= (start + (end - start) * phase) / 100
+        return opacity
+
+    def control(node, offset=(0, 0), inherited=1.0):
         if not visible(node.findtext("visible")):
             return
         left = offset[0] + int(node.findtext("left", "0"))
         top = offset[1] + int(node.findtext("top", "0"))
         if node.get("type") == "group":
             for child in node.findall("control"):
-                control(child, (left, top))
+                control(child, (left, top), inherited * faded(node))
             return
         if node.get("type") != "image":
             raise ValueError(f"Unsupported control: {node.get('type')}")
@@ -66,18 +87,7 @@ def render(style, *, events=False, clock=True, ambient=True, accent="F5C27A", ac
             diffuse = re.sub(r"\$INFO\[Window.Property\(([^)]+)\)\]", lambda match: properties[match[1]], diffuse)
             channels = tuple(int(diffuse[n:n+2], 16) for n in (2, 4, 6, 0))
             image = ImageChops.multiply(image, Image.new("RGBA", image.size, channels))
-        opacity = 1.0
-        for animation in node.findall("animation"):
-            if animation.get("effect") != "fade" or animation.text != "Conditional" \
-                    or not visible(animation.get("condition")):
-                continue
-            start, end = float(animation.get("start")), float(animation.get("end"))
-            phase = 0.0
-            if animation.get("pulse") == "true":
-                period = float(animation.get("time")) / 1000
-                phase = (time % (2 * period)) / period
-                phase = (1 - math.cos(math.pi * (2 - phase if phase > 1 else phase))) / 2
-            opacity *= (start + (end - start) * phase) / 100
+        opacity = inherited * faded(node)
         if opacity < 1:
             image.putalpha(image.getchannel("A").point(lambda a: round(a * opacity)))
         rotations = [animation for animation in node.findall("animation")

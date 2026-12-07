@@ -18,7 +18,7 @@ class StarlightWindow(xbmcgui.WindowXML):
         self.stopped = False
         self.shown = False
 
-    def configure(self, addon):
+    def configure(self, addon, rng):
         """Set every scene property before show() so the first frame is complete."""
         home = xbmcgui.Window(10000)
         accent = _colour(home.getProperty("Starlight.Theme.Accent").upper(), "F5C27A")
@@ -32,6 +32,9 @@ class StarlightWindow(xbmcgui.WindowXML):
         self.setProperty("starlight.style", "deep" if self.deep else "quiet")
         self.setProperty("starlight.clock", "true" if addon.getSettingBool("show_clock") else "")
         self.setProperty("starlight.ambient", "true" if self.ambient else "")
+        # Start the glides from a random corner, so short sessions spread panel wear.
+        self.setProperty("starlight.flipx", rng.choice(("", "true")))
+        self.setProperty("starlight.flipy", rng.choice(("", "true")))
 
     def stop(self):
         """Close once. Kodi's close() goes back from the window saved by show()."""
@@ -63,20 +66,17 @@ def run():
     addon = xbmcaddon.Addon()
     window = StarlightWindow("screensaver-starlight.xml", addon.getAddonInfo("path"),
                              "Default", "1080i")
-    window.configure(addon)
+    import random
+    rng = random.Random()
+    window.configure(addon, rng)
     monitor = ScreensaverMonitor(window)
     events = {}
     try:
         window.show()
         window.shown = True
         next_deadline = 0.0
-        if window.ambient:
-            import random
-            rng = random.Random()
-            events["starlight.comet"] = {"interval": (150, 270) if window.deep else (240, 420),
-                                         "duration": 12, "until": 0}
-            if window.deep:
-                events["starlight.shower"] = {"interval": (360, 600), "duration": 5, "until": 0}
+        if window.ambient and window.deep:
+            events["starlight.shower"] = {"interval": (360, 600), "duration": 5, "until": 0}
             now = time.monotonic()
             for event in events.values():
                 event["next"] = now + rng.uniform(*event["interval"])
@@ -89,8 +89,7 @@ def run():
                             window.clearProperty(prop)
                             event["until"] = 0
                         if now >= event["next"]:
-                            choices = ("upper", "lower") if prop == "starlight.comet" else ("3", "4")
-                            window.setProperty(prop, rng.choice(choices))
+                            window.setProperty(prop, rng.choice(("3", "4")))
                             event["until"] = now + event["duration"]
                             event["next"] = now + rng.uniform(*event["interval"])
                     next_deadline = min(deadline for event in events.values()
