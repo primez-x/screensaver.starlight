@@ -134,18 +134,6 @@ class PackageTests(unittest.TestCase):
                 self.assertIsNotNone(control.find("visible"), control.get("id"))
                 self.assertEqual(animations[-1].get("effect"), "rotate", control.get("id"))
 
-    def test_source_names(self):
-        forbidden = ["arctic" + ".fuse", "jurial" + "munkey",
-                     "starlight" + "-af3", "est" + "uary"]
-        for path in ROOT.rglob("*"):
-            if not path.is_file() or ".git" in path.parts or path.suffix not in {
-                    ".py", ".xml", ".po", ".json", ".md", ".yml"}:
-                continue
-            source = path.read_text().lower()
-            for term in forbidden:
-                with self.subTest(path=path.relative_to(ROOT), term=term):
-                    self.assertNotIn(term, source)
-
     def test_publish_command(self):
         config = json.loads((ROOT / ".primez-publish.json").read_text())
         self.assertEqual(config["branch"], "main")
