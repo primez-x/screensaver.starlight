@@ -7,8 +7,8 @@
   </requires>
   <extension point="xbmc.ui.screensaver" library_linux="screensaver.starlight.so"/>
   <extension point="xbmc.addon.metadata">
-    <summary lang="en_GB">A real black hole in the real sky, safe for OLED screens</summary>
-    <description lang="en_GB">A black hole drifts through the real night sky: 98,000 catalogued stars and the Milky Way, bent round the hole by gravity as the view turns. The accretion disk flows on Kepler orbits in your Starlight colour theme, brighter on the side that moves toward you. One story plays every 60 minutes: stars orbit the hole, small bodies and a gas cloud spiral in and light up the disk, one star strays too close and is torn apart, and the debris launches a short jet burst. The screen stays near black and every light keeps moving, so the screensaver also protects OLED panels from burn-in. Quiet sky shows fewer stars and only the small captures. A dim clock and date complete the view. Works with any skin on CoreELEC 32-bit ARM boxes.</description>
+    <summary lang="en_GB">A real black hole in the real sky, easy on OLED screens</summary>
+    <description lang="en_GB">A black hole drifts through the real night sky: 98,000 catalogued stars and the Milky Way, bent round the hole by gravity as the view turns. The accretion disk flows on Kepler orbits in your Starlight colour theme, brighter on the side that moves toward you. One story plays every 60 minutes: stars orbit the hole, small bodies and a gas cloud spiral in and light up the disk, one star strays too close and is torn apart, and the debris launches a short jet burst. The screen stays near black and every light keeps moving, which limits burn-in wear on OLED panels. Quiet sky shows fewer stars and only the small captures. A dim clock and date complete the view. Works with any skin on CoreELEC 32-bit ARM boxes.</description>
     <disclaimer lang="en_GB">Sky data: ESA Hipparcos Catalogue; NASA/Goddard Space Flight Center Scientific Visualization Studio; Gaia DR2: ESA/Gaia/DPAC.</disclaimer>
     <license>GPL-2.0-or-later</license>
     <platform>linux</platform>

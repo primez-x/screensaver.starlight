@@ -39,5 +39,5 @@ msgid "Show a dim clock and date that glide along the left of the screen. Disabl
 msgstr ""
 
 msgctxt "#32012"
-msgid "Show the flowing accretion disk, the hot spots in the disk and the 60 minute story of captured matter. Disable this setting to keep only the slow drift of the sky, the hole and the clock, which still protects OLED panels."
+msgid "Show the flowing accretion disk, the hot spots in the disk and the 60 minute story of captured matter. Disable this setting to keep only the slow drift of the sky, the hole and the clock, which still moves every light across the screen."
 msgstr ""

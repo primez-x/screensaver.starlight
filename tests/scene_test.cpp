@@ -2,6 +2,8 @@
 //
 // Burn-in and layout:
 //  - a lit element stops moving, or two glides share a rhythm, so the layout repeats;
+//  - the hole stays near one place for a large part of a 10 minute session, so the bright inner disk loads the same pixels;
+//  - a glide reverses in one frame, so the hole or the clock bounces like a ball off a wall;
 //  - every launch starts at the same place;
 //  - the disk leaves the screen, or meets the clock;
 //  - the camera axes or the hole plane stop being orthonormal, so the picture shears.
@@ -45,6 +47,43 @@ int main()
       for (int n = 1; n <= 4; ++n)
         for (int m = 1; m <= 4; ++m)
           Check(std::fabs(periods[a] * n - periods[b] * m) > 1, "two glides share a rhythm");
+
+  // Dwell: split the hole travel area into 6 x 6 cells. In a 10 minute session no cell may hold the hole
+  // centre for more than 11% of the time (66 s); an even spread gives 2.8%.
+  for (std::uint32_t seed = 1; seed <= 24; ++seed)
+  {
+    const Scene scene(seed, deep);
+    int cells[36] = {};
+    const int samples = 1200;
+    for (int n = 0; n < samples; ++n)
+    {
+      const Frame frame = scene.At(n * 0.5);
+      const int column = std::clamp(static_cast<int>((frame.holeX - HoleX.centre + HoleX.travel) / (2 * HoleX.travel) * 6), 0, 5);
+      const int row = std::clamp(static_cast<int>((frame.holeY - HoleY.centre + HoleY.travel) / (2 * HoleY.travel) * 6), 0, 5);
+      ++cells[row * 6 + column];
+    }
+    Check(*std::max_element(cells, cells + 36) <= samples * 0.11, "the hole dwells near one place in a 10 minute session");
+  }
+  // Turns: a glide changes speed by at most 2% of the top speed from one frame to the next.
+  {
+    const Scene scene(5, deep);
+    const double frameSeconds = 1.0 / 60;
+    float worstX = 0, worstY = 0, worstClockX = 0, worstClockY = 0;
+    Frame a = scene.At(0), b = scene.At(frameSeconds);
+    for (int n = 2; n < 60 * 1200; ++n)
+    {
+      const Frame c = scene.At(n * frameSeconds);
+      worstX = std::max(worstX, std::fabs(c.holeX - 2 * b.holeX + a.holeX));
+      worstY = std::max(worstY, std::fabs(c.holeY - 2 * b.holeY + a.holeY));
+      worstClockX = std::max(worstClockX, std::fabs(c.clockX - 2 * b.clockX + a.clockX));
+      worstClockY = std::max(worstClockY, std::fabs(c.clockY - 2 * b.clockY + a.clockY));
+      a = b;
+      b = c;
+    }
+    const auto step = [&](const Glide& glide) { return 2 * glide.travel / glide.seconds * static_cast<float>(frameSeconds); };
+    Check(worstX <= 0.02f * step(HoleX) && worstY <= 0.02f * step(HoleY)
+          && worstClockX <= 0.02f * step(ClockX) && worstClockY <= 0.02f * step(ClockY), "a glide reverses in one frame");
+  }
 
   const float pixelsPerMass = baked::Focal / baked::Distance;
   const float diskHalfWidth = baked::DiskOuter * pixelsPerMass * std::cos(DiskRoll);

@@ -20,8 +20,10 @@ inline Vec3 Unit(const Vec3& a) { return a * (1.0f / std::sqrt(Dot(a, a))); }
 // The 1920 x 1080 layout that all screen positions use.
 inline constexpr float ScreenWidth = 1920, ScreenHeight = 1080;
 // Glide ranges (centre, half travel in pixels, seconds for one pass). Each axis has an own period.
+// The hole periods spread the bright inner disk over the travel area inside a 10 minute session.
 struct Glide { float centre, travel, seconds; };
-inline constexpr Glide HoleX{1220, 360, 460}, HoleY{551, 340, 344};
+inline constexpr Glide HoleX{1220, 360, 306}, HoleY{551, 340, 148};
+inline constexpr float TurnSeconds = 6;               // a glide slows and reverses over this time on each side of a turn
 inline constexpr Glide ClockX{160, 75, 396}, ClockY{470, 390, 522};
 inline constexpr float DiskRoll = 0.31415927f;        // 18 degrees, right side up
 inline constexpr float SkyRate = 5.2e-4f;             // camera turn in radians per second (0.03 degrees)

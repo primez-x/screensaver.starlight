@@ -201,11 +201,19 @@ Story StoryAt(double seconds, const Settings& settings)
   return story;
 }
 
+// The integral of a triangle wave that runs from -1 to 1 and back in two passes.
+double TriangleArea(double passes)
+{
+  const double u = passes - 2 * std::floor(passes * 0.5);
+  return u < 1 ? u * u - u : 3 * u - u * u - 2;
+}
+
+// A triangle wave averaged over TurnSeconds on each side, so each reversal is a smooth turn.
 float GlideAt(const Glide& glide, float phase, double seconds)
 {
-  const double at = seconds / glide.seconds + phase;
-  const float y = static_cast<float>(at * 0.5 - std::floor(at * 0.5));
-  return glide.centre + glide.travel * (y < 0.5f ? 4 * y - 1 : 3 - 4 * y);
+  const double at = seconds / glide.seconds + phase, turn = TurnSeconds / glide.seconds;
+  const double wave = (TriangleArea(at + turn) - TriangleArea(at - turn)) / (2 * turn * (1 - turn));
+  return glide.centre + glide.travel * static_cast<float>(wave);
 }
 
 Scene::Scene(std::uint32_t seed, const Settings& settings) : m_settings(settings)

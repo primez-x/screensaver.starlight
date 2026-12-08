@@ -15,7 +15,7 @@ A Kodi binary screensaver (C++17, OpenGL ES 3) for the CoreELEC 32-bit ARM boxes
 ## Rules
 
 - Keep the physics real. Light paths come from the Schwarzschild table in `skin.starlight/tools/render_cosmos.py`. Do not add an effect that cannot exist near a black hole.
-- OLED care: true black background, every lit element moves, no two glides share a rhythm, each launch starts at a random place. Add a check to `tests/scene_test.cpp` before a change to motion or story code.
+- OLED care: true black background, every lit element moves, no two glides share a rhythm, the hole spreads over the travel area inside 10 minutes, each glide turns smoothly, each launch starts at a random place. Add a check to `tests/scene_test.cpp` before a change to motion or story code.
 - Story periods divide 3600 seconds, and orbit periods follow Kepler's third law with `DiskRate`.
 - With Ambient effects off, only the drift of sky, hole and clock remains.
 - The disk colour follows `theme_accent`; the gas cloud and the jet follow `theme_accent2` (hidden settings, six hex digits). Empty values give Event Horizon gold.
