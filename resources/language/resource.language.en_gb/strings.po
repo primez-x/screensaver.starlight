@@ -1,0 +1,43 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: screensaver.starlight 1.0.0\n"
+"Language: en_GB\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgctxt "#32000"
+msgid "Appearance"
+msgstr ""
+
+msgctxt "#32001"
+msgid "Screensaver style"
+msgstr ""
+
+msgctxt "#32002"
+msgid "Deep field"
+msgstr ""
+
+msgctxt "#32003"
+msgid "Quiet sky"
+msgstr ""
+
+msgctxt "#32004"
+msgid "Show clock"
+msgstr ""
+
+msgctxt "#32005"
+msgid "Ambient effects"
+msgstr ""
+
+msgctxt "#32010"
+msgid "Deep field shows the Milky Way, every catalogued star, the stars that orbit the hole, the gas cloud, the star that is torn apart and the jet burst. Quiet sky shows a fainter Milky Way, the brightest stars and only small captured bodies."
+msgstr ""
+
+msgctxt "#32011"
+msgid "Show a dim clock and date that glide along the left of the screen. Disable this setting to hide them."
+msgstr ""
+
+msgctxt "#32012"
+msgid "Show the flowing accretion disk, the hot spots in the disk and the 60 minute story of captured matter. Disable this setting to keep only the slow drift of the sky, the hole and the clock, which still moves every light across the screen."
+msgstr ""
