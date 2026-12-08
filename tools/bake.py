@@ -66,7 +66,7 @@ def deflection(rc, theta):
     """Bending of a ray that leaves the camera at angle theta from the hole direction.
 
     Close rays use the exact table for a far observer. The factor (1 + cos theta) / 2
-    is the share of the path a camera at finite distance still sees; it also carries
+    is the share of the path a camera at finite distance still sees; the factor also carries
     the weak field to zero at theta = pi.
     """
     table = rc.geodesics()

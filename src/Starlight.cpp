@@ -1,5 +1,6 @@
 #include "Renderer.h"
 #include <kodi/addon-instance/Screensaver.h>
+#include <kodi/gui/General.h>
 #include <kodi/gui/Window.h>
 #include <GLES3/gl3.h>
 #include <kodi/General.h>
@@ -46,6 +47,7 @@ public:
     // and returns to that window on Stop().
     m_window = std::make_unique<kodi::gui::CWindow>("screensaver-starlight.xml", "Default", false, false);
     m_window->Show();
+    m_windowId = kodi::gui::GetCurrentWindowId();
     m_attempted = m_twoPass = false;
     m_started = true;
     return true;
@@ -62,7 +64,9 @@ public:
     }
     if (m_window)
     {
-      m_window->Close();
+      // Close() returns to the window the user left. When Kodi already moved on (a video started
+      // under the screensaver), a Close() would pull the GUI back, so the window is only destroyed.
+      if (kodi::gui::GetCurrentWindowId() == m_windowId) m_window->Close();
       m_window.reset();
     }
     m_scene.reset();
@@ -133,7 +137,7 @@ public:
     m_renderer.Draw(m_scene->At(m_offset + m_scale * std::chrono::duration<double>(now - m_epoch).count()), m_settings, text, X(), Y(), Width(), Height());
     glViewport(m_viewport[0], m_viewport[1], m_viewport[2], m_viewport[3]);
     glEnable(GL_SCISSOR_TEST);
-    // Kodi keeps the depth test on in its blended pass when the GUI renders in two passes.
+    // Kodi keeps the depth test on in the blended pass when the GUI renders in two passes.
     if (m_twoPass) glEnable(GL_DEPTH_TEST);
 #ifdef STARLIGHT_DEV
     const double interval = std::chrono::duration<double, std::milli>(now - m_last).count();
@@ -156,6 +160,7 @@ private:
   Clock::time_point m_epoch, m_last;
   bool m_started = false, m_attempted = false, m_twoPass = false, m_day = false, m_padded = false;
   GLint m_viewport[4] = {};
+  int m_windowId = 0;
   int m_frames = 0, m_late = 0;
   double m_longest = 0, m_offset = 0, m_scale = 1;
   int m_oversize = 1;

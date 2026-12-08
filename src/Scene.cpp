@@ -152,7 +152,9 @@ Story StoryAt(double seconds, const Settings& settings)
 
   // ---- Small bodies spiral in one at a time, and twice per cycle as a short swarm. Each impact
   // leaves a hot spot that orbits with the gas and fades.
-  story.spots[story.spotCount++] = {static_cast<float>(-t / 23.6 - std::floor(-t / 23.6)), 8.5f,
+  // The steady inner spot laps 153 times per cycle: the Kepler period at radius 8.487.
+  const double lap = -t * 153 / CycleSeconds;
+  story.spots[story.spotCount++] = {static_cast<float>(lap - std::floor(lap)), 8.487f,
                                     1.5f + 0.5f * std::sin(static_cast<float>(t * 2 * Pi * 97 / CycleSeconds)), 1.4f};
   for (int event = 0; event < Captures; ++event)
   {

@@ -133,6 +133,22 @@ int main()
   Check(start.count == loop.count && Near(start.activity, loop.activity) && Near(start.jet, loop.jet), "the story does not loop");
   for (int i = 0; i < std::min(start.count, loop.count); ++i)
     Check(Length(start.bodies[i].position - loop.bodies[i].position) < 0.05f, "a body does not return after one cycle");
+  // No pop at the wrap: the last frame of a cycle and the first frame of the next are neighbours.
+  const Story last = StoryAt(CycleSeconds - 0.01, deep), first = StoryAt(0.01, deep);
+  Check(last.spotCount == first.spotCount && last.count == first.count, "the story changes the cast at the wrap");
+  for (int i = 0; i < std::min(last.spotCount, first.spotCount); ++i)
+  {
+    const float turn = std::fabs(last.spots[i].azimuth - first.spots[i].azimuth);
+    Check(std::min(turn, 1 - turn) < 0.002f && Near(last.spots[i].radius, first.spots[i].radius) && Near(last.spots[i].gain, first.spots[i].gain, 0.01f),
+          "a hot spot jumps when the story wraps");
+  }
+  for (int i = 0; i < std::min(last.count, first.count); ++i)
+    Check(Length(last.bodies[i].position - first.bodies[i].position) < 0.5f, "a body jumps when the story wraps");
+  // Each hot spot orbits with the gas: Kepler's law with the disk rate.
+  const Story early = StoryAt(100, deep), later = StoryAt(101, deep);
+  float moved = early.spots[0].azimuth - later.spots[0].azimuth;
+  moved -= std::floor(moved);
+  Check(Near(moved * 2 * 3.14159265f, DiskRate * std::pow(early.spots[0].radius, -1.5f), 0.004f), "the steady hot spot does not orbit with the gas");
   // Every captured small body ends inside the disk.
   for (int event = 0; event < 40; ++event)
   {

@@ -61,7 +61,7 @@ struct Story
   float activity = 1;                   // disk brightness factor
   float jet = 0, jetFront = 0;          // burst strength 0..1 and how far the burst front has travelled
 };
-// A small body on its last spiral into the disk.
+// A small body on the last spiral into the disk.
 struct Capture { double start; float seconds, azimuth, tilt, endRadius, turns; };
 Capture CaptureAt(int event);
 Story StoryAt(double seconds, const Settings& settings);
