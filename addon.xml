@@ -1,19 +1,25 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<addon id="screensaver.starlight" name="Starlight" version="1.4.0" provider-name="primez-x">
+<addon id="screensaver.starlight" name="Starlight" version="2.0.0" provider-name="primez-x">
   <requires>
-    <import addon="xbmc.python" version="3.0.0"/>
+    <import addon="kodi.binary.global.main" version="2.0.2"/>
+    <import addon="kodi.binary.global.gui" version="5.15.0"/>
+    <import addon="kodi.binary.instance.screensaver" version="2.2.0"/>
   </requires>
-  <extension point="xbmc.ui.screensaver" library="default.py"/>
+  <extension point="xbmc.ui.screensaver" library_linux="screensaver.starlight.so"/>
   <extension point="xbmc.addon.metadata">
-    <summary lang="en_GB">A quiet journey through the stars, safe for OLED screens</summary>
-    <description lang="en_GB">A ray-traced black hole glides through a dark star field. Its accretion disk bends around the shadow through real gravitational lensing, churns with hot spots that orbit on Kepler periods, and launches flickering polar jets, all in your Starlight colour theme. The screen stays true black almost everywhere, and every lit element keeps moving on its own path, so the screensaver also protects OLED panels from burn-in. Choose Deep field for the dark Milky Way and its dust, faint nebulae, twinkling near stars, an orbiting planet, comets and rare meteor showers, or Quiet sky for a calmer scene. A dim clock and date complete the view. Works with any skin.</description>
+    <summary lang="en_GB">A real black hole in the real sky, safe for OLED screens</summary>
+    <description lang="en_GB">A black hole drifts through the real night sky: 98,000 catalogued stars and the Milky Way, bent round the hole by gravity as the view turns. The accretion disk flows on Kepler orbits in your Starlight colour theme, brighter on the side that moves toward you. One story plays every 60 minutes: stars orbit the hole, small bodies and a gas cloud spiral in and light up the disk, one star strays too close and is torn apart, and the debris launches a short jet burst. The screen stays near black and every light keeps moving, so the screensaver also protects OLED panels from burn-in. Quiet sky shows fewer stars and only the small captures. A dim clock and date complete the view. Works with any skin on CoreELEC 32-bit ARM boxes.</description>
+    <disclaimer lang="en_GB">Sky data: ESA Hipparcos Catalogue; NASA/Goddard Space Flight Center Scientific Visualization Studio; Gaia DR2: ESA/Gaia/DPAC.</disclaimer>
     <license>GPL-2.0-or-later</license>
-    <platform>all</platform>
+    <platform>linux</platform>
     <assets>
       <icon>icon.png</icon>
       <fanart>fanart.jpg</fanart>
     </assets>
-    <news>v1.4.0
+    <news>v2.0.0
+New real-time renderer. The sky is the real sky (Hipparcos stars and the NASA Milky Way map), and gravity bends that sky round the hole as the view turns. The disk gas flows on Kepler orbits with Doppler brightening. A 60 minute story replaces the comets, meteors and steady jets: orbiting stars, small bodies and a gas cloud that fall into the disk, a star that is torn apart, and one short jet burst. Runs only on CoreELEC 32-bit ARM boxes now.
+
+v1.4.0
 Rework the scene for OLED screens and burn-in protection: true black, sparse crisp stars, a dark Milky Way with dust lanes, and faint nebulae. Every lit element now glides on its own path from a random starting corner. The accretion disk churns with orbiting hot spots that pass behind the shadow, polar jets flicker and fire knots of plasma, near stars twinkle and drift, and a planet and a small star orbit in the plane of the disk. The clock is dimmer and roams the left of the screen.
 
 v1.3.0

@@ -1,0 +1,16 @@
+#pragma once
+namespace starlight::shader
+{
+inline constexpr char SkyVertex[] = R"GLSL(@sky_VERT@)GLSL";
+inline constexpr char SkyFragment[] = R"GLSL(@sky_FRAG@)GLSL";
+inline constexpr char StarVertex[] = R"GLSL(@star_VERT@)GLSL";
+inline constexpr char StarFragment[] = R"GLSL(@star_FRAG@)GLSL";
+inline constexpr char DiskVertex[] = R"GLSL(@disk_VERT@)GLSL";
+inline constexpr char DiskFragment[] = R"GLSL(@disk_FRAG@)GLSL";
+inline constexpr char JetVertex[] = R"GLSL(@jet_VERT@)GLSL";
+inline constexpr char JetFragment[] = R"GLSL(@jet_FRAG@)GLSL";
+inline constexpr char GlyphVertex[] = R"GLSL(@glyph_VERT@)GLSL";
+inline constexpr char GlyphFragment[] = R"GLSL(@glyph_FRAG@)GLSL";
+inline constexpr char PresentVertex[] = R"GLSL(@present_VERT@)GLSL";
+inline constexpr char PresentFragment[] = R"GLSL(@present_FRAG@)GLSL";
+}
