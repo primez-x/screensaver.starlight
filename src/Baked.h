@@ -4,15 +4,10 @@ namespace starlight::baked
 {
 inline constexpr unsigned Magic = 0x31444C53;
 inline constexpr float Focal = 1662.768775f;          // pixels per radian at 1920 x 1080
-inline constexpr float Distance = 158.358931f;       // camera distance in hole masses
-inline constexpr float Shadow = 0.03281839f;        // angular radius of the shadow
 inline constexpr float DiskInner = 6.0f, DiskOuter = 32.0f;
-inline constexpr float Elevation = 0.17453293f;
-inline constexpr int MapWidth = 1288, MapHeight = 728;
-inline constexpr float MapScale = 14.0f;          // map pixels per mass
 inline constexpr int NoiseWidth = 4096, NoiseHeight = 512;
-inline constexpr float NoiseGain = 8.0f, GlowMax = 0.60f, SkyMax = 0.32f;
-inline constexpr int Face = 1024, Rings = 286, Lut = 2048, Stars = 98653;
+inline constexpr float NoiseGain = 8.0f, SkyMax = 0.32f;
+inline constexpr int Face = 1024, Stars = 98653;
 inline constexpr int AtlasWidth = 2048, AtlasHeight = 512;
 inline constexpr float GlyphPad = 2.0f, GlyphScale = 2.0f;
 struct Glyph { char character; int set, x, y, width, height; float advance; };

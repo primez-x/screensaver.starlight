@@ -6,6 +6,7 @@
 #include <kodi/General.h>
 #include <chrono>
 #include <ctime>
+#include <exception>
 #include <fstream>
 #include <memory>
 #include <random>
@@ -48,7 +49,7 @@ public:
     m_window = std::make_unique<kodi::gui::CWindow>("screensaver-starlight.xml", "Default", false, false);
     m_window->Show();
     m_windowId = kodi::gui::GetCurrentWindowId();
-    m_attempted = m_twoPass = false;
+    m_attempted = m_twoPass = m_failed = false;
     m_started = true;
     return true;
   }
@@ -73,7 +74,7 @@ public:
   }
   void Render() override
   {
-    if (!m_started) return;
+    if (!m_started || m_failed) return;
     // With front-to-back GUI rendering Kodi calls Render() twice per frame. The first call is the
     // opaque pass and writes depth; this scene blends, so only the second call draws.
     GLboolean opaquePass = GL_FALSE;
@@ -91,11 +92,12 @@ public:
       const std::string format = kodi::GetRegion("time");
       m_day = format.find('H') != std::string::npos;
       m_padded = format.find("HH") != std::string::npos || format.find("hh") != std::string::npos;
-      if (!m_renderer.Init(kodi::addon::GetAddonPath("resources/data/")))
-        kodi::Log(ADDON_LOG_ERROR, "Starlight: %s", m_renderer.Error().c_str());
+      if (!m_renderer.Init(kodi::addon::GetAddonPath("resources/data/"))) return Fail(m_renderer.Error());
       m_epoch = m_last = Clock::now();
     }
     const auto now = Clock::now();
+    const float step = std::chrono::duration<float>(now - m_last).count();
+    m_last = now;
     starlight::ClockText text;
     if (m_settings.clock)
     {
@@ -125,7 +127,7 @@ public:
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_targetTexture, 0);
       }
       m_renderer.Screen(m_target);
-      m_renderer.Draw(m_scene->At(m_offset + m_scale * std::chrono::duration<double>(now - m_epoch).count()), m_settings, text, 0, 0, width, height);
+      Draw(now, text, step, 0, 0, width, height);
       glBindFramebuffer(GL_READ_FRAMEBUFFER, m_target);
       glBindFramebuffer(GL_DRAW_FRAMEBUFFER, screen);
       glDisable(GL_SCISSOR_TEST);
@@ -134,31 +136,50 @@ public:
     }
     else
 #endif
-    m_renderer.Draw(m_scene->At(m_offset + m_scale * std::chrono::duration<double>(now - m_epoch).count()), m_settings, text, X(), Y(), Width(), Height());
+    Draw(now, text, step, X(), Y(), Width(), Height());
     glViewport(m_viewport[0], m_viewport[1], m_viewport[2], m_viewport[3]);
     glEnable(GL_SCISSOR_TEST);
     // Kodi keeps the depth test on in the blended pass when the GUI renders in two passes.
     if (m_twoPass) glEnable(GL_DEPTH_TEST);
 #ifdef STARLIGHT_DEV
-    const double interval = std::chrono::duration<double, std::milli>(now - m_last).count();
-    m_last = now;
+    const double interval = step * 1000.0;
     m_longest = std::max(m_longest, interval);
     m_late += interval > 25;
     if (++m_frames % 600 == 0)
     {
-      kodi::Log(ADDON_LOG_INFO, "Starlight: 600 frames, %d missed (%.2f%%), longest %.1f ms", m_late, m_late / 6.0, m_longest);
+      kodi::Log(ADDON_LOG_INFO, "Starlight: 600 frames, %d missed (%.2f%%), longest %.1f ms, exposure %.3f, mean light %.2f%%", m_late,
+                m_late / 6.0, m_longest, m_renderer.Exposure(), 100 * m_renderer.Mean());
       m_late = 0;
       m_longest = 0;
     }
 #endif
   }
 private:
+  // The scene and the light path code throw for a state that cannot exist. An exception must not leave Render():
+  // the picture stays black, and the log names the cause once.
+  void Draw(Clock::time_point now, const starlight::ClockText& text, float step, int x, int y, int width, int height)
+  {
+    try
+    {
+      const double seconds = m_offset + m_scale * std::chrono::duration<double>(now - m_epoch).count();
+      if (!m_renderer.Draw(m_scene->At(seconds), m_settings, text, step, x, y, width, height)) Fail(m_renderer.Error());
+    }
+    catch (const std::exception& error)
+    {
+      Fail(error.what());
+    }
+  }
+  void Fail(const std::string& cause)
+  {
+    m_failed = true;
+    kodi::Log(ADDON_LOG_ERROR, "Starlight: %s", cause.c_str());
+  }
   starlight::Renderer m_renderer;
   starlight::Settings m_settings;
   std::unique_ptr<starlight::Scene> m_scene;
   std::unique_ptr<kodi::gui::CWindow> m_window;
   Clock::time_point m_epoch, m_last;
-  bool m_started = false, m_attempted = false, m_twoPass = false, m_day = false, m_padded = false;
+  bool m_started = false, m_attempted = false, m_twoPass = false, m_failed = false, m_day = false, m_padded = false;
   GLint m_viewport[4] = {};
   int m_windowId = 0;
   int m_frames = 0, m_late = 0;

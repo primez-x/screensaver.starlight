@@ -3,7 +3,7 @@ Sky data in this folder
 stars.bin
   Hipparcos Catalogue (ESA, 1997, The Hipparcos and Tycho Catalogues, ESA SP-1200),
   main catalogue I/239 from the VizieR service of the CDS, Strasbourg: positions,
-  V magnitudes and B-V colours of 98,653 stars brighter than V 9.5.
+  parallaxes, V magnitudes and B-V colours of 98,653 stars brighter than V 9.5.
 
 sky.bin
   Deep Star Maps 2020, Milky Way background (https://svs.gsfc.nasa.gov/4851).

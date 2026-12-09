@@ -13,12 +13,8 @@ assert manifest.find("extension[@point='xbmc.ui.screensaver']").get("library_lin
 baked = (root / "src/Baked.h").read_text()
 value = lambda name: int(re.search(r"\b%s = (\d+)" % name, baked)[1])
 expected = {
-    "lens.bin": ((value("Rings"), value("Lut"), 0), (value("Rings") * 2 + value("Lut") * 4) * 4),
-    "stars.bin": ((value("Stars"), 6, 0), value("Stars") * 24),
+    "stars.bin": ((value("Stars"), 7, 0), value("Stars") * 28),
     "sky.bin": ((value("Face"), value("Face"), 3), 6 * value("Face") ** 2 * 3),
-    "disk0.bin": ((value("MapWidth"), value("MapHeight"), 4), value("MapWidth") * value("MapHeight") * 8),
-    "disk1.bin": ((value("MapWidth"), value("MapHeight"), 4), value("MapWidth") * value("MapHeight") * 8),
-    "disk2.bin": ((value("MapWidth"), value("MapHeight"), 4), value("MapWidth") * value("MapHeight") * 4),
     "noise.bin": ((value("NoiseWidth"), value("NoiseHeight"), 1), value("NoiseWidth") * value("NoiseHeight")),
     "glyphs.bin": ((value("AtlasWidth"), value("AtlasHeight"), 1), value("AtlasWidth") * value("AtlasHeight")),
 }
