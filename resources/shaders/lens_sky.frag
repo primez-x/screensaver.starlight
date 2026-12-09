@@ -49,8 +49,11 @@ void main()
     else
     {
       float at = clamp((log(image - uLens.x) - uLens.y) * uLens.z, 0.0, 1.0);
-      float size = float(textureSize(uBend, 0).x);
-      float angle = texture(uBend, vec2((at * (size - 1.0) + 0.5) / size, 0.5)).r;
+      // The table is a 32-bit float texture; the boxes do not filter that format, so the shader blends two entries.
+      int last = textureSize(uBend, 0).x - 1;
+      float place = at * float(last);
+      int index = min(int(place), last - 1);
+      float angle = mix(texelFetch(uBend, ivec2(index, 0), 0).r, texelFetch(uBend, ivec2(index + 1, 0), 0).r, place - float(index));
       source = cos(angle) * uHole + sin(angle) * (across / max(s, 1e-9));
       gain = arriving(c, s).y;
     }

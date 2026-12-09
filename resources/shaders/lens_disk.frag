@@ -34,6 +34,18 @@ vec2 arriving(float c, float s)
   if (energy <= 1e-6) return vec2(-1.0, 0.0);
   return vec2(uFrame.x * side, uFrame.w * (1.0 + uFrame.z * away)) / energy;
 }
+// 1 / radius along a light path, from the orbit table. The table is a 32-bit float texture; the boxes
+// do not filter that format, so the shader blends the four nearest entries.
+float pathRadius(float swept, float row)
+{
+  ivec2 last = textureSize(uOrbit, 0) - 1;
+  vec2 place = clamp(vec2(swept * uRows.z, row), 0.0, 1.0) * vec2(last);
+  ivec2 cell = min(ivec2(place), last - 1);
+  vec2 f = place - vec2(cell);
+  float low = mix(texelFetch(uOrbit, cell, 0).r, texelFetch(uOrbit, cell + ivec2(1, 0), 0).r, f.x);
+  float high = mix(texelFetch(uOrbit, cell + ivec2(0, 1), 0).r, texelFetch(uOrbit, cell + ivec2(1, 1), 0).r, f.x);
+  return mix(low, high, f.y);
+}
 // Gas brightness at one crossing. `u` is the azimuth in turns, `r` the radius, `du` and `dv` the
 // screen gradients of the noise coordinates.
 float gas(float u, float r, vec2 du, vec2 dv)
@@ -66,7 +78,6 @@ float crossings(vec3 d, out float radius[3], out float azimuth[3], out float wei
   float look = atan(s, c);
   float offset = look - uRows.x;
   float row = 0.5 + 0.5 * sign(offset) * pow(abs(offset) / (offset < 0.0 ? uRows.x : uRows.y - uRows.x), 1.0 / 3.0);
-  vec2 size = vec2(textureSize(uOrbit, 0));
   // First crossing of the disk plane, as swept angle in (0, pi].
   float first = atan(dot(uHole, uDiskN), dot(e, uDiskN));
   first += first <= 0.0 ? PI : 0.0;
@@ -77,7 +88,7 @@ float crossings(vec3 d, out float radius[3], out float azimuth[3], out float wei
   for (int k = 0; k < 3; ++k)
   {
     float swept = first + float(k) * PI;
-    float u = texture(uOrbit, vec2((swept * uRows.z * (size.x - 1.0) + 0.5) / size.x, (row * (size.y - 1.0) + 0.5) / size.y)).r;
+    float u = pathRadius(swept, row);
     float hit = inside * step(1.0 / (uDisk.y + 1.0), u) * step(u, 1.0 / (uDisk.x - 0.5));
     float r = 1.0 / clamp(u, 1.0 / (uDisk.y + 1.0), 1.0 / (uDisk.x - 0.5)), held = max(r, uDisk.x);
     vec3 p = sin(swept) * e - cos(swept) * uHole;

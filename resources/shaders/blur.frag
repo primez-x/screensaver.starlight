@@ -7,13 +7,13 @@ in vec2 vUv;
 out vec4 fragment;
 void main()
 {
-  vec3 sum = vec3(0.0);
+  vec4 sum = vec4(0.0);
   float total = 0.0;
   for (int i = -16; i <= 16; ++i)
   {
     float w = exp(-0.5 * float(i * i) / (uBlur.z * uBlur.z));
-    sum += w * textureLod(uSource, vUv + uBlur.xy * float(i), uBlur.w).rgb;
+    sum += w * textureLod(uSource, vUv + uBlur.xy * float(i), uBlur.w);
     total += w;
   }
-  fragment = vec4(sum / total, 1.0);
+  fragment = sum / total;
 }

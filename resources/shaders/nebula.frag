@@ -43,19 +43,39 @@ float density(vec3 p, bool fine)
   float clump = smoothstep(0.52, 0.66, texture(uVolume, (p + uLook.z) * 0.33 + 0.71).b);
   return clamp(d, 0.0, 1.5) * (1.0 + 2.6 * clump) * hollow * (1.0 - smoothstep(0.95, 1.05, r));
 }
+// Light that the gas at `p` sends out, per unit length (rgb), and the dust strength there (a).
+vec4 gasAt(vec3 p)
+{
+  float gas = density(p, true);
+  if (gas <= 0.001) return vec4(0.0);
+  // Ultraviolet light from the star group, dimmed by the gas on the way.
+  vec3 toStar = uStar.xyz - p;
+  float range = length(toStar);
+  float column = 0.0;
+  for (float j = 0.5; j < 5.0; j += 1.0)
+    column += density(p + toStar * (j / 5.0), false);
+  column *= range / 5.0;
+  float ultraviolet = uStar.w / (range * range + 0.02) * exp(-7.0 * column);
+  float ionised = smoothstep(0.12, 0.9, ultraviolet);
+  float hard = smoothstep(1.6, 7.0, ultraviolet);
+  // Hydrogen glows where the gas is ionised, oxygen near the stars, and the fronts where the
+  // ultraviolet light stops: the bright rims of the cold clumps.
+  float squared = min(gas * gas, 2.5);
+  vec3 glow = uPalette * vec3(squared * ionised, squared * hard * 0.9, squared * 9.6 * ionised * (1.0 - ionised));
+  // Dust reflects the blue part of the starlight.
+  float visible = uStar.w / (range * range + 0.05) * exp(-3.0 * column);
+  glow += uShine * (0.05 * gas * visible);
+  // Ionised gas holds little dust.
+  return vec4(glow, gas * (1.0 - 0.8 * ionised));
+}
 void main()
 {
   vec3 d = uTurn * normalize(uCamera * vec3(vNdc * uTan, 1.0));
   vec3 o = uEye;
   // March the part of the ray inside a sphere of radius 1.08.
   float b = dot(o, d), c = dot(o, o) - 1.08 * 1.08, h = b * b - c;
-  if (h <= 0.0)
-  {
-    fragment = vec4(0.0);
-    return;
-  }
-  float near = max(-b - sqrt(h), 0.0), far = -b + sqrt(h);
-  if (far <= near)
+  float near = max(-b - sqrt(max(h, 0.0)), 0.0), far = -b + sqrt(max(h, 0.0));
+  if (h <= 0.0 || far <= near)
   {
     fragment = vec4(0.0);
     return;
@@ -66,33 +86,10 @@ void main()
   vec3 through = vec3(1.0);            // share of the light from behind, per colour
   for (float i = 0.0; i < steps; i += 1.0)
   {
-    vec3 p = o + d * (near + (i + jitter) * stride);
-    float gas = density(p, true);
-    if (gas <= 0.001) continue;
-    // Ultraviolet light from the star group, dimmed by the gas on the way.
-    vec3 toStar = uStar.xyz - p;
-    float range = length(toStar);
-    float column = 0.0;
-    for (float j = 0.5; j < 5.0; j += 1.0)
-      column += density(p + toStar * (j / 5.0), false);
-    column *= range / 5.0;
-    float ultraviolet = uStar.w / (range * range + 0.02) * exp(-7.0 * column);
-    float ionised = smoothstep(0.12, 0.9, ultraviolet);
-    float hard = smoothstep(1.6, 7.0, ultraviolet);
-    // Hydrogen glows where the gas is ionised, oxygen near the stars, and the fronts where the
-    // ultraviolet light stops: the bright rims of the cold clumps.
-    float squared = min(gas * gas, 2.5);
-    float hydrogen = squared * ionised;
-    float oxygen = squared * hard * 0.9;
-    float front = squared * 4.0 * ionised * (1.0 - ionised) * 2.4;
-    vec3 glow = uPalette * vec3(hydrogen, oxygen, front);
-    // Dust reflects the blue part of the starlight.
-    float visible = uStar.w / (range * range + 0.05) * exp(-3.0 * column);
-    glow += uShine * (0.05 * gas * visible);
-    // Dust blocks light; blue light more than red. Ionised gas holds little dust.
-    vec3 block = exp(-uLook.y * gas * stride * vec3(0.75, 1.0, 1.35) * (1.0 - 0.8 * ionised));
-    light += through * glow * (stride * uLook.x);
-    through *= block;
+    vec4 lit = gasAt(o + d * (near + (i + jitter) * stride));
+    light += through * lit.rgb * (stride * uLook.x);
+    // Dust blocks light; blue light more than red.
+    through *= exp(-uLook.y * lit.a * stride * vec3(0.75, 1.0, 1.35));
     if (through.g < 0.01) break;
   }
   fragment = vec4(light, 1.0 - through.g);
