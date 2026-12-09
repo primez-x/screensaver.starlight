@@ -12,6 +12,7 @@ BEND, ORBIT, IMAGES = 256, (64, 96), 128
 BEND_AT = (0, 17, 80, 150, 200, 255)
 ORBIT_AT = ((0, 0), (5, 3), (20, 40), (31, 12), (33, 70), (40, 20), (63, 95), (50, 5))
 IMAGES_AT = (1, 40, 100, 127)
+FALLS = ((18.0, 0.0), (18.0, 0.3), (14.4, 1.0), (6.0, 0.5), (2.5, 0.9), (2.0, 0.5), (1.5, 0.8), (1.0, 1.0))
 
 
 def number(value):
@@ -39,6 +40,8 @@ for radius, fall in CASES:
         repr(radius), repr(-2.0 if fall is None else fall), repr(shadow), repr(widest), arriving,
         ', '.join(number(beta[i]) for i in BEND_AT), ', '.join(number(table[r, c]) for r, c in ORBIT_AT),
         ', '.join('{%s}' % ', '.join(number(v) for v in list(images[0, i]) + list(images[1, i, :2])) for i in IMAGES_AT)))
-lines += ['};', '}', '']
+lines += ['};', '// A camera that lets go of a hover: radius, share of the free-fall speed, w.',
+          'inline constexpr double Falls[][3] = {%s};' % ', '.join('{%r, %r, %r}' % (radius, share, paths.falling(radius, share)[2]) for radius, share in FALLS),
+          '}', '']
 (ROOT / 'tests/paths_golden.h').write_text('\n'.join(lines))
 print('wrote', ROOT / 'tests/paths_golden.h', len(CASES), 'cases')

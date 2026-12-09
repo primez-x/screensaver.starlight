@@ -24,6 +24,10 @@ A Kodi binary screensaver (C++17, OpenGL ES 3) for the CoreELEC 32-bit ARM boxes
 - On a flight the lens treats the camera as a camera that hovers: no aberration from the flight speed.
 - Far from the hole: the disk gives way to one point of light between `DiskNear` and `DiskFar`, the story bodies end at `BodyFar`, and the frame holds no hole beyond `HoleFar`.
 - Story events play while the camera is at the hole: `ShowerStart`, `CloudStart`, `ArrivalStart` and `DisruptionStart` follow the time marks of the four visits.
+- The fall ends the hour. The camera stands still at `FallFrom`, lets go over `ReleaseSeconds`, and falls freely. The path is the true free fall of a hole of four million Suns. The film speed is a choice: `FilmSpeed` times the radius in hole masses against the camera's own time. State a change of that speed in `Journey.h`. `Falling()` in `Paths` gives the lens state for the share of the free-fall speed, so the picture fits the motion.
+- In the fall the view holds the path (`steady`) and lifts off the hole by the curve in `FallView()`. The fall line points at the Milky Way: inside the horizon the sky behind the hole shows as a band over the edge of the shadow. Check that band in host frames after a change to the disk tilt or to the keys of Hole IV.
+- The scene is black from `SeamStart` to the end of the hour, and a frame of that seam holds no hole. The clock stays lit.
+- Story bodies and the jet burst draw along straight view rays: both fade out where the camera comes inside `BodyRange`.
 - The scene must never give a camera that cannot exist (a hover at or inside the horizon, the speed of light): `Paths` throws for such a camera. `Starlight.cpp` catches the exception, logs the cause once and stops the draw.
 - The camera stays out of the disk between 6 and 32 hole masses.
 - Story bodies show only to a camera that hovers outside `BodyRange`: the point lens of the body shader fails closer in.

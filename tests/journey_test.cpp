@@ -16,9 +16,19 @@
 //  - the view axes shear, mirror or turn by a jump;
 //  - the look target sits on the axis of an object, where the up direction of the picture is undefined.
 // Near the hole:
-//  - the camera comes inside the horizon, enters the disk, or crosses the disk plane inside the outer edge.
+//  - a camera that hovers comes to the horizon, or the camera enters the disk.
+// The fall, at the end of the hour:
+//  - the camera still drifts when the release starts, so the picture of a hover does not fit the motion;
+//  - the camera lets go of the hover inside the horizon, where no camera can hover, or hovers again after the release;
+//  - the radius rises during the fall;
+//  - the film speed of the free fall is not the stated speed: 2.5 times the radius in hole masses against the
+//    time of the camera, for a hole of four million Suns (one hole mass is 19.7 seconds);
+//  - the picture stays lit where the ring of the disk is thinner than a pixel (inside 0.05 hole masses), or goes
+//    black long before;
+//  - the glide of the look target still moves the view, or the view inside the horizon sinks into the shadow.
 #include "Baked.h"
 #include "Journey.h"
+#include "Paths.h"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -103,18 +113,22 @@ int main()
     if (stop.object == Object::Hole)
     {
       const double height = pose.range * Dot(pose.away, stop.axis), inPlane = std::sqrt(std::max(pose.range * pose.range - height * height, 0.0));
-      Check(pose.range > 2.5, "the camera comes inside the horizon");
-      Check(pose.range > baked::DiskOuter + 8 || std::fabs(height) > 4 || inPlane < baked::DiskInner - 1, "the camera enters the disk");
+      Check(pose.release == 1 || pose.range > 2.5, "a camera that hovers comes to the horizon");
+      // The disk is a thin sheet from the inner to the outer edge. The camera keeps 2.5 hole masses over that sheet.
+      Check(inPlane > baked::DiskOuter + 8 || inPlane < baked::DiskInner - 0.5 || std::fabs(height) > 2.5, "the camera enters the disk");
       // The look target must not sit on the disk axis while the hole is in view.
       if (!pose.flight) Check(std::fabs(Dot(pose.away, stop.axis)) < 0.985, "the camera sits on the axis of the hole, where up is undefined");
     }
+    Check(pose.release >= 0 && pose.release <= 1 && pose.steady >= 0 && pose.steady <= 1 && (t >= FallStart - 60 || (pose.release == 0 && pose.steady == 0)),
+          "the camera falls or holds the view outside the fall");
     // Something moves: the object in focus changes size or turns, the stars drift, or the camera turns.
     if (n % 60 == 0)
     {
       const Pose soon = PoseAt(t + 1);
       const double size = 2 * Extent(stop.object) / pose.range * baked::Focal;   // pixels across the object
       const double zoom = std::fabs(std::log(soon.range / pose.range)), swing = soon.stop == pose.stop ? Angle(soon.away, pose.away) : 1;
-      const bool object = size > 3 && (zoom > 0.01 || swing > 0.0008);
+      // Near the hole the gas of the disk flows in the picture.
+      const bool object = size > 3 && (zoom > 0.01 || swing > 0.0008 || (stop.object == Object::Hole && size > 200));
       const bool stars = pose.speed > 0.15, turn = Angle(soon.forward, pose.forward) > 0.006;
       stillSeconds = object || stars || turn || pose.fade < 1 ? 0 : stillSeconds + 1;
       worstStill = std::max(worstStill, stillSeconds);
@@ -122,6 +136,38 @@ int main()
     before = pose;
   }
   Check(worstStill <= 12, "nothing on the screen moves for more than 12 seconds");
+
+  // ---- the fall
+  {
+    Check(PoseAt(FallStart).speed == 0 && PoseAt(FallStart).release == 0 && std::fabs(PoseAt(FallStart).range - FallFrom) < 1e-9,
+          "the camera still drifts when the release starts");
+    double last = PoseAt(FallStart).range;
+    bool released = false;
+    for (double t = FallStart + 0.05; t < SeamStart; t += 0.05)
+    {
+      const Pose pose = PoseAt(t), soon = PoseAt(t + 0.05);
+      Check(StopAt(pose.stop).object == Object::Hole && !pose.flight, "the fall is not at the hole");
+      Check(pose.range < last, "the radius rises during the fall");
+      Check(pose.steady == 1, "the glide of the look target still moves the view of the fall");
+      Check(!released || pose.release == 1, "the camera hovers again after the release");
+      released |= pose.release == 1;
+      if (pose.range < 2.6) Check(pose.release == 1, "the camera lets go of the hover inside the horizon");
+      // Film speed: the fall of the radius per second of film against true free fall, dr = -sqrt(2 / r) per hole mass of time.
+      if (pose.release == 1 && t + 0.05 < SeamStart)
+      {
+        const double middle = 0.5 * (pose.range + soon.range), speed = (pose.range - soon.range) / 0.05 * MassSeconds / std::sqrt(2 / middle);
+        Check(std::fabs(speed / middle - FilmSpeed) < 0.03, "the film speed of the free fall is not the stated speed");
+      }
+      // Inside the horizon the view rides over the edge of the shadow.
+      if (pose.range < 2)
+        Check(Angle(pose.forward, pose.away * -1.0) > ShadowAngle(Moving(pose.range, 0)), "the view of the fall sinks into the shadow");
+      last = pose.range;
+    }
+    Check(released, "the camera never falls freely");
+    const double end = PoseAt(SeamStart - 0.01).range;
+    Check(end > 0.045 && end < 0.07 && PoseAt(SeamStart - SeamFade - 0.5).fade == 1, "the fall ends at the wrong radius for the black seam");
+    for (double t = SeamStart; t < HourSeconds; t += 0.7) Check(PoseAt(t).fade == 0, "the picture stays lit where the ring of the disk is thinner than a pixel");
+  }
 
   // ---- the seam and the loop
   Check(PoseAt(SeamStart + 1).fade == 0 && PoseAt(HourSeconds - 0.01).fade == 0 && PoseAt(0).fade == 0, "the picture is not black at the seam of the hour");

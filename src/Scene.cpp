@@ -1,6 +1,7 @@
 #include "Scene.h"
 #include "Baked.h"
 #include "Journey.h"
+#include "Paths.h"
 #include <algorithm>
 #include <random>
 namespace starlight
@@ -298,12 +299,15 @@ Frame Scene::At(double seconds) const
   const double hour = m_start + seconds;
   const Pose pose = PoseAt(hour);
   frame.eye = Narrow(pose.eye);
-  frame.fade = static_cast<float>(std::fmin(seconds / 2.5, 1.0) * pose.fade);
+  frame.clockFade = static_cast<float>(std::fmin(seconds / 2.5, 1.0));
+  frame.fade = frame.clockFade * static_cast<float>(pose.fade);
   // The camera path puts the look target on the view axis. One more turn brings the target to the glide place:
-  // the smallest turn that takes the screen direction of that place onto the view axis.
+  // the smallest turn that takes the screen direction of that place onto the view axis. Where the view holds
+  // the path, the glide place gives way to the middle of the screen.
   const Vec3 right = Narrow(pose.right), up = Narrow(pose.up), ahead = Narrow(pose.forward);
-  const Vec3 toward = Unit(Vec3{(GlideAt(HoleX, m_phase[0], seconds) - (ScreenWidth - 1) / 2) / baked::Focal,
-                                ((ScreenHeight - 1) / 2 - GlideAt(HoleY, m_phase[1], seconds)) / baked::Focal, 1});
+  const float glide = 1 - static_cast<float>(pose.steady);
+  const Vec3 toward = Unit(Vec3{glide * (GlideAt(HoleX, m_phase[0], seconds) - (ScreenWidth - 1) / 2) / baked::Focal,
+                                glide * ((ScreenHeight - 1) / 2 - GlideAt(HoleY, m_phase[1], seconds)) / baked::Focal, 1});
   const Vec3 axis{toward.y, -toward.x, 0};
   const auto turned = [&](const Vec3& a)
   {
@@ -319,12 +323,14 @@ Frame Scene::At(double seconds) const
   const float layer = 1 - Smooth(400, 2000, static_cast<float>(std::fabs(Dot(pose.eye, StopAt(galaxy).axis))));
   frame.sky = (m_settings.deep ? 1.0f : 0.35f) * layer;
   frame.stars = layer;
-  if (StopAt(pose.stop).object != Object::Hole || pose.range >= HoleFar) return frame;
+  // No hole in the black seam of the hour, far from the hole, or at another object.
+  if (pose.fade <= 0 || StopAt(pose.stop).object != Object::Hole || pose.range >= HoleFar) return frame;
 
-  // ---- The hole. On a flight the lens treats the camera as a camera that hovers.
+  // ---- The hole. On the path the lens treats the camera as a camera that hovers; in the fall the camera has the
+  // speed of the fall.
   HoleView& hole = frame.hole;
   hole.radius = pose.range;
-  hole.speed = std::sqrt(2 / hole.radius);
+  hole.speed = Falling(pose.range, pose.release).w;
   hole.direction = Narrow(pose.away) * -1;
   hole.x = Disk().node, hole.y = Disk().side, hole.normal = Disk().normal;
   const float radius = static_cast<float>(pose.range);
@@ -348,10 +354,12 @@ Frame Scene::At(double seconds) const
     hole.spots = story.spots;
     hole.spotCount = story.spotCount;
     hole.activity = story.activity;
-    hole.jet = story.jet;
+    // The jet burst draws along straight view rays, as the bodies do: the burst fades where the camera comes near.
+    hole.jet = story.jet * Smooth(BodyRange, BodyRange + 6, radius);
     hole.jetFront = story.jetFront;
     const Vec3 away = Narrow(pose.away);
-    frame.pointCount = PointsOf(story, Vec3{Dot(away, Disk().node), Dot(away, Disk().normal), Dot(away, Disk().side)} * radius, true, frame.points);
+    frame.pointCount = PointsOf(story, Vec3{Dot(away, Disk().node), Dot(away, Disk().normal), Dot(away, Disk().side)} * radius, pose.release == 0,
+                                frame.points);
   }
   if (hole.disk < 1)
   {

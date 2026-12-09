@@ -81,7 +81,7 @@ struct HoleView
   Vec3 x, y, normal;             // disk frame: azimuth runs from x toward y, the gas turns round normal (y = x cross normal)
   double radius = 0;             // camera radius in hole masses; 0 when the frame holds no hole
   double speed = 0;              // radial speed of the camera against free fall from rest at infinity, outward positive.
-                                 // A hovering camera has sqrt(2 / radius); see Paths.h.
+                                 // A hovering camera has sqrt(2 / radius), a camera in free fall has 0; see Paths.h.
   std::array<Flow, 2> flow;      // two disk flow phases that cross-fade
   std::array<Spot, 4> spots;
   int spotCount = 0;
@@ -101,7 +101,8 @@ struct Frame
   std::array<Point, MaxBodies> points;   // story bodies as seen from the camera
   int pointCount = 0;
   float sky = 1, stars = 1;      // gain of the sky map and of the star field
-  float fade = 1;                // scene fade-in after start
+  float fade = 1;                // fade of the scene: the fade-in after start, and the black seam of the hour
+  float clockFade = 1;           // fade of the clock: the fade-in after start. The clock stays through the black seam.
   float target = 0.045f;         // mean light of the finished frame that the camera exposes for
   float limit = 1;               // largest exposure for this frame
   float clockX = 0, clockY = 0;  // clock origin on the 1920 x 1080 layout

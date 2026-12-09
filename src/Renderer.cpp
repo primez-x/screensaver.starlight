@@ -512,7 +512,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     for (const auto& [quads, alpha] : runs)
     {
       glBufferData(GL_ARRAY_BUFFER, quads->size() * sizeof(float), quads->data(), GL_STREAM_DRAW);
-      glUniform4f(At(m_glyph, "uColour"), 244 / 255.0f, 247 / 255.0f, 251 / 255.0f, alpha * frame.fade);
+      glUniform4f(At(m_glyph, "uColour"), 244 / 255.0f, 247 / 255.0f, 251 / 255.0f, alpha * frame.clockFade);
       glDrawArrays(GL_TRIANGLES, 0, static_cast<int>(quads->size() / 4));
     }
   }

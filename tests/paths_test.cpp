@@ -4,6 +4,8 @@
 //    shadow shrinks instead of covering more than half of the sky;
 //  - a falling camera meets a jump or a NaN at the horizon, or the shadow does not grow toward the centre;
 //  - a camera that cannot exist (hovering at or inside the horizon, speed of light) is accepted;
+//  - a camera that lets go of a hover does not fall with the stated share of the free-fall speed, does not hover
+//    at a share of 0 or fall freely at a share of 1, or falls too slowly to exist inside the horizon;
 //  - a far camera loses the small look angles (the sideways part must come from the sine);
 //  - the energy gain of a hovering camera depends on the look direction, or a falling camera at the
 //    horizon does not see the light from straight behind at half the energy;
@@ -57,6 +59,21 @@ int main()
   Check(Near(ShadowAngle(Moving(1.9999, 0)), ShadowAngle(Moving(2.0001, 0)), 1e-3), "the shadow jumps at the horizon");
   // Cameras that cannot exist.
   Check(Throws([] { Hovering(2.0); }) && Throws([] { Hovering(1.5); }) && Throws([] { Moving(5.0, 1.0); }), "a camera that cannot exist is accepted");
+  // A camera that lets go: the proper radial speed in the frame of free fall, gamma (w - beta), is -share beta.
+  for (double radius : {18.0, 6.0, 2.5})
+  {
+    Check(Falling(radius, 0).w == Hovering(radius).w, "a camera with no share of the fall does not hover");
+    for (double share : {0.2, 0.5, 0.9})
+    {
+      const CameraState camera = Falling(radius, share);
+      Check(Near(camera.gamma * (camera.w - camera.beta), -share * camera.beta, 1e-12) && camera.w < camera.beta && camera.w > 0,
+            "a camera that lets go does not fall with the stated share of the free-fall speed");
+    }
+  }
+  for (double radius : {30.0, 2.0, 1.0, 0.3}) Check(std::fabs(Falling(radius, 1).w) < 1e-15, "a camera with the full share does not fall freely");
+  Check(Throws([] { Falling(1.5, 0.3); }) && Throws([] { Falling(2.0, 0); }) && Throws([] { Falling(5.0, 1.2); }) && Throws([] { Falling(5.0, -0.1); }),
+        "a camera that falls too slowly to exist is accepted");
+  for (const auto& fall : golden::Falls) Check(Near(Falling(fall[0], fall[1]).w, fall[2], 1e-12, 1e-15), "a camera that lets go differs from the reference");
   // Far camera: small angles keep the impact parameter.
   {
     const CameraState far = Hovering(2e4);

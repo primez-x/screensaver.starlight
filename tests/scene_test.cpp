@@ -3,7 +3,8 @@
 //
 // Burn-in and layout:
 //  - a lit element stops moving, or two glides share a rhythm, so the layout repeats;
-//  - the look target stays near one place for a large part of a 10 minute session, so a bright object loads the same pixels;
+//  - the look target stays near one place for a large part of a 10 minute session, so a bright object loads the same pixels.
+//    The fall at the end of the hour holds the view on the path; the journey checks limit that time to the fall;
 //  - a glide reverses in one frame, so the object or the clock bounces like a ball off a wall;
 //  - every launch starts at the same place;
 //  - the look target or the clock leaves the screen;
@@ -18,6 +19,10 @@
 // The camera near the hole:
 //  - a camera that cannot exist: one that hovers at or inside the horizon, or moves at the speed of light.
 //    The light path code throws for such a camera, and an exception that leaves Render() ends Kodi;
+//  - the lens state does not fit the motion: a camera on the path does not hover, a camera in the fall does not
+//    fall freely after the release, or the bodies and the jet burst show to a camera that falls or comes near;
+//  - the clock goes dark in the black seam of the hour, or a frame of the seam still holds the hole;
+//  - the glide still moves the view where the path holds the view;
 //  - the frame asks for no exposure target, or for more exposure than the camera has.
 // The far hole:
 //  - the hole bends light in a frame that relates to another object, or beyond the range where the lens ring is under a pixel;
@@ -46,6 +51,7 @@
 //  - the disk does not dim a body on the far side of the disk plane.
 #include "Baked.h"
 #include "Journey.h"
+#include "Paths.h"
 #include "Scene.h"
 #include <algorithm>
 #include <cmath>
@@ -110,7 +116,10 @@ int main()
     const int samples = 1200;
     for (int n = 0; n < samples; ++n)
     {
-      const Pixel target = Target(scene, n * 0.5, scene.At(n * 0.5));
+      // Frames of the fall and of the black seam do not count: the view holds the path there.
+      const Frame frame = scene.At(n * 0.5);
+      if (frame.fade == 0 || PoseAt(scene.Start() + n * 0.5).steady > 0) continue;
+      const Pixel target = Target(scene, n * 0.5, frame);
       const int column = std::clamp(static_cast<int>((target.x - HoleX.centre + HoleX.travel) / (2 * HoleX.travel) * 6), 0, 5);
       const int row = std::clamp(static_cast<int>((target.y - HoleY.centre + HoleY.travel) / (2 * HoleY.travel) * 6), 0, 5);
       ++cells[row * 6 + column];
@@ -128,8 +137,12 @@ int main()
     {
       const Frame c = scene.At(n * frameSeconds);
       const Pixel targetC = Target(scene, n * frameSeconds, c);
-      worstX = std::max(worstX, std::fabs(targetC.x - 2 * targetB.x + targetA.x));
-      worstY = std::max(worstY, std::fabs(targetC.y - 2 * targetB.y + targetA.y));
+      // The look target jumps back to the glide place inside the black seam: lit frames only.
+      if (a.fade > 0 && b.fade > 0 && c.fade > 0)
+      {
+        worstX = std::max(worstX, std::fabs(targetC.x - 2 * targetB.x + targetA.x));
+        worstY = std::max(worstY, std::fabs(targetC.y - 2 * targetB.y + targetA.y));
+      }
       worstClockX = std::max(worstClockX, std::fabs(c.clockX - 2 * b.clockX + a.clockX));
       worstClockY = std::max(worstClockY, std::fabs(c.clockY - 2 * b.clockY + a.clockY));
       a = b, b = c;
@@ -161,7 +174,11 @@ int main()
       const HoleView& view = frame.hole;
       const bool atHole = StopAt(pose.stop).object == Object::Hole;
       Check(view.radius == 0 || (atHole && view.radius < HoleFar), "the hole bends light far from the hole");
-      Check(!atHole || pose.range >= HoleFar || view.radius > 0, "the hole is missing from a frame near the hole");
+      Check(!atHole || pose.range >= HoleFar || pose.fade == 0 || view.radius > 0, "the hole is missing from a frame near the hole");
+      Check(pose.fade > 0 || (view.radius == 0 && frame.pointCount == 0), "a frame of the black seam still holds the hole");
+      Check(pose.steady < 1 || Length(frame.forward - Narrow(pose.forward)) < 1e-6f, "the glide still moves the view where the path holds the view");
+      // After the fade-in of the launch (2.5 s) the clock stays lit; the scene is black in the seam.
+      Check((second < 3 || frame.clockFade == 1) && (pose.fade > 0 || frame.fade == 0), "the clock goes dark in the black seam, or the scene stays lit");
       if (view.radius > 0)
       {
         Check(Near(Length(view.direction), 1) && Near(Length(view.x), 1) && Near(Length(view.y), 1) && Near(Length(view.normal), 1)
@@ -169,16 +186,22 @@ int main()
               && Length(Cross(view.x, view.normal) - view.y) < 1e-3f, "the disk frame is not orthonormal");
         Check(Near(view.flow[0].weight + view.flow[1].weight, 1) && std::fabs(view.flow[0].turns) < 14 && std::fabs(view.flow[1].turns) < 14
               && view.flow[0].contrast >= 1 && view.flow[0].contrast < 1.5f, "the disk flow phases are out of range");
-        const double hover = std::sqrt(2 / view.radius);
-        Check(std::isfinite(view.radius) && view.radius > 2 && std::fabs(view.speed) < 1 && Near(static_cast<float>(view.speed), static_cast<float>(hover), 1e-6f),
-              "the camera cannot exist, or does not hover");
+        // The lens state: a hover on the path, free fall after the release, and between the two the stated share
+        // of the free-fall speed (the proper radial speed in the frame of free fall is gamma (w - beta)).
+        const double beta = std::sqrt(2 / view.radius), gamma = 1 / std::sqrt(1 - view.speed * view.speed);
+        Check(std::isfinite(view.radius) && view.radius > 0 && std::fabs(view.speed) < 1, "the camera cannot exist");
+        Check(pose.release > 0 || (view.radius > 2 && view.speed == beta), "a camera on the path does not hover");
+        Check(pose.release < 1 || view.speed == 0, "the camera does not fall freely after the release");
+        Check(std::fabs(gamma * (view.speed - beta) + pose.release * beta) < 1e-9, "the lens state does not fit the speed of the fall");
+        Check((pose.release == 0 && view.radius > BodyRange) || (frame.pointCount == 0 && view.jet == 0) || view.disk < 1,
+              "bodies or the jet burst show to a camera that falls or comes near");
         Check(view.radius == pose.range && Length(view.direction + Narrow(pose.away)) < 1e-5f, "the hole is not where the camera path has the hole");
         Check(view.disk >= 0 && view.disk <= 1 && (view.radius > DiskNear || view.disk == 1) && (view.radius < DiskFar || view.disk == 0),
               "the disk share does not follow the range");
         if (view.disk > 0)
         {
           const Story story = StoryAt(scene.Start() + second, deep);
-          Check(view.spotCount == story.spotCount && Near(view.activity, story.activity) && Near(view.jet, story.jet)
+          Check(view.spotCount == story.spotCount && Near(view.activity, story.activity) && (view.radius < BodyRange + 6 || Near(view.jet, story.jet))
                 && (view.spotCount == 0 || Near(view.spots[0].azimuth, story.spots[0].azimuth)), "the story of the frame is not the story of that time of the hour");
         }
         // At the stop, before the turn to the next stop, the hole shows at the place of the look target.
@@ -194,15 +217,17 @@ int main()
         float targetPath = 0, clockPath = 0;
         Frame before = frame;
         Pixel from = target;
+        bool glides = pose.steady == 0;
         for (int n = 1; n <= 6; ++n)
         {
           const Frame next = scene.At(second + 10.0 * n);
           const Pixel to = Target(scene, second + 10.0 * n, next);
           targetPath += std::fabs(to.x - from.x) + std::fabs(to.y - from.y);
           clockPath += std::fabs(next.clockX - before.clockX) + std::fabs(next.clockY - before.clockY);
+          glides = glides && PoseAt(scene.Start() + second + 10.0 * n).steady == 0;
           before = next, from = to;
         }
-        Check(targetPath > 8, "the look target stopped moving");
+        Check(!glides || targetPath > 8, "the look target stopped moving");
         Check(clockPath > 4, "the clock stopped moving");
       }
     }

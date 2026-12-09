@@ -33,8 +33,15 @@ struct Stop
 };
 inline constexpr int StopCount = 9;
 const Stop& StopAt(int index);
-// The black seam of the hour: the picture is black from SeamStart to the end of the hour.
-inline constexpr double SeamStart = 3575, SeamFade = 20, RiseSeconds = 6;
+// The fall through the horizon ends the hour. At FallStart the camera stands still FallFrom hole masses out. The
+// camera lets go over ReleaseSeconds and then falls freely. The fall is the true free fall of a hole of four
+// million Suns (one hole mass is MassSeconds of time), shown at a film speed that follows the radius: the film
+// runs FilmSpeed times the radius in hole masses faster than the camera's own time. That is 15 times at 6 hole
+// masses, 5 times at the horizon, real time at 0.4 hole masses and slow motion below. With that law the square
+// root of the radius falls at a constant rate. The film speed is a choice; the path is physics.
+// The picture is black from SeamStart, where the ring of the disk gets thinner than a pixel, to the end of the hour.
+inline constexpr double MassSeconds = 19.7, FallFrom = 18, ReleaseSeconds = 10, FilmSpeed = 2.5;
+inline constexpr double FallStart = 3530, FallSeconds = 49.8, SeamStart = FallStart + FallSeconds, SeamFade = 1, RiseSeconds = 6;
 
 struct Pose
 {
@@ -46,6 +53,8 @@ struct Pose
   double speed = 0;            // parsecs per second
   bool flight = false;         // between two stops
   double fade = 1;             // 0 in the black seam, 1 in the open hour
+  double release = 0;          // at the hole: the share of the free-fall speed. 0 for a camera that hovers, 1 in free fall
+  double steady = 0;           // 1: the view holds the path; 0: the look target glides over the screen
 };
 Pose PoseAt(double seconds);
 }

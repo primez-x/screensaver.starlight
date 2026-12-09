@@ -1,4 +1,5 @@
 #include "Journey.h"
+#include "Paths.h"
 #include <algorithm>
 #include <array>
 #include <vector>
@@ -22,8 +23,9 @@ double Smooth(double low, double high, double value)
 const Vec3d GalaxyCentre = FromSky(266.405, -28.936), GalaxyPole = FromSky(192.859, 27.128);
 // An object without a frame of its own takes the plane of the galaxy.
 const Vec3d GalaxyNode = Unit(GalaxyCentre - GalaxyPole * Dot(GalaxyCentre, GalaxyPole));
-// The disk of the hole. This tilt gives a low first view from the nebula, the cluster and the red supergiant.
-const Vec3d DiskNormal = FromSky(148.64, 23.23);
+// The disk of the hole. This tilt gives a low first view from the nebula, the cluster and the red supergiant (14,
+// 14 and 12 degrees from the disk plane), and lets the fall at the end of the hour look at the Milky Way.
+const Vec3d DiskNormal = FromSky(334.19, -23.56);
 const Vec3d DiskNode = Unit(Cross(DiskNormal, GalaxyCentre));
 // The hole stands where the catalogue sky is still dense: 9 of 10 bright stars of the sky of the Sun show there.
 const Vec3d HolePlace = FromSky(97, -24) * 140.0;
@@ -41,17 +43,17 @@ constexpr Key PlanetKeys[] = {
 constexpr Key NebulaKeys[] = {
   {460, 5.0, Auto, Auto, 0}, {480, 3.3, Auto, Auto, 4}, {580, 2.2, 8, -40, 6}, {690, 1.9, -6, -15, 2}, {780, 2.6, 10, 5, 0},
   {800, 3.2, Auto, Auto, 0}, {820, 5.0, Auto, Auto, 0}};
-// Hole I: a far view, then a low orbit against the gas, then down through the disk plane well outside the disk.
+// Hole I: a far view, then a low orbit under the disk, with the gas, and up through the disk plane well outside the disk.
 constexpr Key HoleOneKeys[] = {
-  {925, Far, Auto, Auto, 8}, {960, 430, Auto, Auto, 8}, {1040, 300, 14, 14, 10}, {1120, 200, 10, 30, 12}, {1200, 150, 7.5, 46, 10},
-  {1260, 125, 6.5, 60, 6}, {1300, 150, Auto, Auto, 4}, {1335, Far, Auto, Auto, 4}};
+  {925, Far, Auto, Auto, 8}, {960, 430, Auto, Auto, 8}, {1040, 300, -14, -20, 10}, {1120, 200, -10, -45, 12}, {1200, 150, -7.5, -68, 10},
+  {1260, 125, -6.5, -82, 6}, {1300, 150, Auto, Auto, 4}, {1335, Far, Auto, Auto, 4}};
 constexpr Key ClusterKeys[] = {
   {1400, 12, Auto, Auto, 0}, {1440, 4.0, Auto, Auto, 3}, {1520, 2.0, 14, 110, 6}, {1600, 1.6, -5, 230, 2}, {1680, 3.6, Auto, Auto, 0},
   {1700, 12, Auto, Auto, 0}};
-// Hole II: up through the disk plane and over the pole, with the gas cloud below.
+// Hole II: down through the disk plane and under the pole, with the gas cloud in full view.
 constexpr Key HoleTwoKeys[] = {
-  {1765, Far, Auto, Auto, 0}, {1800, 300, Auto, Auto, 0}, {1870, 220, 12, 12, 4}, {1950, 140, 48, 25, 8}, {2020, 112, 78, 45, 6},
-  {2070, 115, 72, 65, 2}, {2100, 150, Auto, Auto, 0}, {2135, Far, Auto, Auto, 0}};
+  {1765, Far, Auto, Auto, 0}, {1800, 300, Auto, Auto, 0}, {1870, 220, -12, -20, 4}, {1950, 140, -48, -45, 8}, {2020, 112, -78, -65, 6},
+  {2070, 115, -72, -78, 2}, {2100, 150, Auto, Auto, 0}, {2135, Far, Auto, Auto, 0}};
 // The rise out of the Milky Way: from just over the hole, slowly at first, to a place high over the disk of the
 // galaxy, and back. The keys are places against the galactic centre, in kiloparsecs: 1, 30 and 250 parsecs over
 // the hole, 3 kiloparsecs up, the top at 15 kiloparsecs, and the same way down.
@@ -59,17 +61,19 @@ constexpr Key GalaxyKeys[] = {
   {2147, 8.083258, -0.25918, -0.75638, 0}, {2162, 8.085178, -0.05361, -0.75619, 0}, {2182, 8.105958, 1.50173, -0.75451, 1},
   {2217, 9.486839, 18.43506, 0.0, 3}, {2310, 27.092445, 33.61851, -12.80427, 7}, {2420, 14.840831, 28.14295, -6.58194, 3},
   {2485, 8.065735, 1.50923, -0.61614, 1}, {2515, 8.081153, -0.05364, -0.74239, 0}, {2533, 8.083258, -0.25918, -0.75638, 0}};
-// Hole III: down through the disk plane, a view from below, and up again.
+// Hole III: in from the rise, steep under the disk, then lower and nearer.
 constexpr Key HoleThreeKeys[] = {
-  {2545, Far, Auto, Auto, 0}, {2580, 260, Auto, Auto, 0}, {2640, 160, 10, -18, -4}, {2700, 90, -18, -38, -8}, {2750, 74, -25, -55, -6},
-  {2790, 90, -8, -70, -2}, {2810, 130, Auto, Auto, 0}, {2845, Far, Auto, Auto, 0}};
+  {2545, Far, Auto, Auto, 0}, {2580, 260, Auto, Auto, 0}, {2640, 160, -40, 20, -4}, {2700, 90, -25, 45, -8}, {2750, 74, -18, 65, -6},
+  {2790, 90, -14, 78, -2}, {2810, 130, Auto, Auto, 0}, {2845, Far, Auto, Auto, 0}};
 constexpr Key StarKeys[] = {
   {2905, FarStar, Auto, Auto, 0}, {2940, 14, Auto, Auto, 3}, {2990, 8, -5, -110, 6}, {3040, 5.5, 5, -230, 2}, {3080, 12, Auto, Auto, 0},
   {3105, FarStar, Auto, Auto, 0}};
-// Hole IV: a close pass low over the disk, with the gas.
+// Hole IV: up through the disk plane, most of a turn round the hole low over the disk, with the gas, then in and
+// up to the place of the fall. The camera stands still there for the last three seconds. Behind the hole on the
+// fall line lies the Milky Way: inside the horizon that part of the sky shows as a bright band over the edge of the shadow.
 constexpr Key HoleFourKeys[] = {
-  {3165, Far, Auto, Auto, 0}, {3210, 220, Auto, Auto, 0}, {3270, 90, 9, -30, 4}, {3330, 58, 6, -75, 8}, {3390, 52, 10, -130, 6},
-  {3440, 60, 14, -170, 2}, {3480, 75, 20, -200, 0}, {3575, 120, 28, -230, 0}};
+  {3165, Far, Auto, Auto, 0}, {3210, 220, Auto, Auto, 0}, {3270, 90, 9, -30, 4}, {3330, 58, 6, -95, 8}, {3390, 52, 10, -165, 6},
+  {3440, 56, 16, -230, 3}, {3490, 30, 26, -285, 0}, {3527, FallFrom, 32, -307.25, 0}, {FallStart, FallFrom, 32, -307.25, 0}};
 
 template <int N> Stop Make(Object object, double mark, const Vec3d& place, double unit, const Vec3d& node, const Vec3d& axis, const Key (&keys)[N])
 {
@@ -99,50 +103,84 @@ void Angles(const Stop& stop, const Vec3d& direction, double& elevation, double&
   azimuth = std::atan2(Dot(direction, Cross(stop.node, stop.axis)), Dot(direction, stop.node));
 }
 
-// ---- The keys of one stop, ready for use: log range, elevation, azimuth and roll by time, with slopes that
-// keep each value between the keys (monotone cubic, so the camera never dips past a key).
-enum { Range, Elevation, Azimuth, Roll, Channels };
-struct Track
+// ---- A smooth curve through points with rising x. The slopes keep the curve between the points (monotone cubic),
+// so a value never dips past a point.
+struct Curve
 {
-  std::vector<double> time;
-  std::array<std::vector<double>, Channels> value, slope;
-  // Value and rate of one channel. Times outside the keys take the end key.
-  double At(int channel, double seconds, double* rate = nullptr) const
+  std::vector<double> x, y, slope;
+  void Add(double at, double value) { x.push_back(at), y.push_back(value); }
+  void Fit()
   {
-    const int last = static_cast<int>(time.size()) - 1;
-    seconds = std::clamp(seconds, time.front(), time.back());
+    const int count = static_cast<int>(x.size());
+    std::vector<double> secant(count - 1);
+    for (int k = 0; k + 1 < count; ++k) secant[k] = (y[k + 1] - y[k]) / (x[k + 1] - x[k]);
+    slope.assign(count, 0.0);
+    // End slope from the two intervals at that end, held to the sign and to three times the slope of the end interval.
+    const auto end = [](double near, double next, double nearSlope, double nextSlope)
+    {
+      const double m = ((2 * near + next) * nearSlope - near * nextSlope) / (near + next);
+      if (m * nearSlope <= 0) return 0.0;
+      return nearSlope * nextSlope <= 0 && std::fabs(m) > 3 * std::fabs(nearSlope) ? 3 * nearSlope : m;
+    };
+    slope.front() = count > 2 ? end(x[1] - x[0], x[2] - x[1], secant[0], secant[1]) : secant.front();
+    slope.back() = count > 2 ? end(x[count - 1] - x[count - 2], x[count - 2] - x[count - 3], secant[count - 2], secant[count - 3]) : secant.back();
+    for (int k = 1; k + 1 < count; ++k)
+    {
+      if (secant[k - 1] * secant[k] <= 0) continue;
+      const double before = x[k] - x[k - 1], after = x[k + 1] - x[k];
+      const double w1 = 2 * after + before, w2 = after + 2 * before;
+      slope[k] = (w1 + w2) / (w1 / secant[k - 1] + w2 / secant[k]);
+    }
+  }
+  // Value and rate at `at`. Outside the points the curve holds the end point.
+  double At(double at, double* rate = nullptr) const
+  {
+    const int last = static_cast<int>(x.size()) - 1;
+    at = std::clamp(at, x.front(), x.back());
     int k = 0;
-    while (k + 2 <= last && seconds > time[k + 1]) ++k;
-    const double h = time[k + 1] - time[k], u = (seconds - time[k]) / h;
-    const std::vector<double>& v = value[channel];
-    const std::vector<double>& m = slope[channel];
-    const double u2 = u * u, u3 = u2 * u;
-    if (rate) *rate = (6 * u2 - 6 * u) / h * (v[k] - v[k + 1]) + (3 * u2 - 4 * u + 1) * m[k] + (3 * u2 - 2 * u) * m[k + 1];
-    return (2 * u3 - 3 * u2 + 1) * v[k] + (u3 - 2 * u2 + u) * h * m[k] + (3 * u2 - 2 * u3) * v[k + 1] + (u3 - u2) * h * m[k + 1];
+    while (k + 2 <= last && at > x[k + 1]) ++k;
+    const double h = x[k + 1] - x[k], u = (at - x[k]) / h, u2 = u * u, u3 = u2 * u;
+    if (rate) *rate = (6 * u2 - 6 * u) / h * (y[k] - y[k + 1]) + (3 * u2 - 4 * u + 1) * slope[k] + (3 * u2 - 2 * u) * slope[k + 1];
+    return (2 * u3 - 3 * u2 + 1) * y[k] + (u3 - 2 * u2 + u) * h * slope[k] + (3 * u2 - 2 * u3) * y[k + 1] + (u3 - u2) * h * slope[k + 1];
   }
 };
-void Slopes(const std::vector<double>& time, const std::vector<double>& value, std::vector<double>& slope)
+// The keys of one stop, ready for use: log range, elevation, azimuth and roll by time.
+enum { Range, Elevation, Azimuth, Roll, Channels };
+using Track = std::array<Curve, Channels>;
+double Start(const Track& track) { return track[Range].x.front(); }
+double End(const Track& track) { return track[Range].x.back(); }
+
+// ---- The fall.
+// Fall of the square root of the radius per second of film, for a camera in free fall.
+const double FilmRate = FilmSpeed / (std::sqrt(2.0) * MassSeconds);
+// The radius `seconds` after the start of the fall, and the share of the free-fall speed that the camera has. The
+// share eases in over the release, and the radius follows that share.
+double FallRadius(double seconds, double& share)
 {
-  const int count = static_cast<int>(time.size());
-  std::vector<double> secant(count - 1);
-  for (int k = 0; k + 1 < count; ++k) secant[k] = (value[k + 1] - value[k]) / (time[k + 1] - time[k]);
-  slope.assign(count, 0.0);
-  // End slope from the two intervals at that end, held to the sign and to three times the slope of the end interval.
-  const auto end = [](double near, double next, double nearSlope, double nextSlope)
+  seconds = std::clamp(seconds, 0.0, FallSeconds);
+  const double x = std::min(seconds / ReleaseSeconds, 1.0);
+  share = x * x * (3 - 2 * x);
+  const double fallen = ReleaseSeconds * (x * x * x - 0.5 * x * x * x * x) + std::max(seconds - ReleaseSeconds, 0.0);
+  const double root = std::sqrt(FallFrom) - FilmRate * fallen;
+  return root * root;
+}
+// The view of the fall: the angle between the view axis and the direction to the hole, by minus the log of the
+// radius. The camera looks at the hole from far away and lifts the view on the way in. At the horizon the view
+// axis lies on the edge of the shadow, and inside the camera looks sideways, where the sky is a ring over that edge.
+const Curve& FallView()
+{
+  static const Curve view = []
   {
-    const double m = ((2 * near + next) * nearSlope - near * nextSlope) / (near + next);
-    if (m * nearSlope <= 0) return 0.0;
-    return nearSlope * nextSlope <= 0 && std::fabs(m) > 3 * std::fabs(nearSlope) ? 3 * nearSlope : m;
-  };
-  slope.front() = count > 2 ? end(time[1] - time[0], time[2] - time[1], secant[0], secant[1]) : secant.front();
-  slope.back() = count > 2 ? end(time[count - 1] - time[count - 2], time[count - 2] - time[count - 3], secant[count - 2], secant[count - 3]) : secant.back();
-  for (int k = 1; k + 1 < count; ++k)
-  {
-    if (secant[k - 1] * secant[k] <= 0) continue;
-    const double before = time[k] - time[k - 1], after = time[k + 1] - time[k];
-    const double w1 = 2 * after + before, w2 = after + 2 * before;
-    slope[k] = (w1 + w2) / (w1 / secant[k - 1] + w2 / secant[k]);
-  }
+    constexpr double Outside[][2] = {{60, 0}, {40, 0}, {18, 7}, {7.1, 9}, {3.2, 24}};      // radius, degrees
+    // From the horizon in: radius, degrees over the edge of the shadow that the falling camera sees.
+    constexpr double Inside[][2] = {{2, 2}, {1.5, 20}, {1.1, 27}, {0.6, 24}, {0.3, 17}, {0.1, 9}, {0.03, 4}, {0.012, 2}};
+    Curve curve;
+    for (const auto& point : Outside) curve.Add(-std::log(point[0]), point[1] * Degree);
+    for (const auto& point : Inside) curve.Add(-std::log(point[0]), ShadowAngle(Moving(point[0], 0)) + point[1] * Degree);
+    curve.Fit();
+    return curve;
+  }();
+  return view;
 }
 
 // ---- View axes as a turn, to blend two views.
@@ -218,15 +256,15 @@ Vec3d PlaceAt(const Plan& plan, int index, double seconds)
 {
   const Stop& stop = Stops[index];
   const Track& track = plan.tracks[index];
-  return stop.place + Direction(stop, track.At(Elevation, seconds), track.At(Azimuth, seconds)) * (std::exp(track.At(Range, seconds)) * stop.unit);
+  return stop.place + Direction(stop, track[Elevation].At(seconds), track[Azimuth].At(seconds)) * (std::exp(track[Range].At(seconds)) * stop.unit);
 }
 // Speed of the camera on the track of a stop, in parsecs per second.
 double SpeedAt(const Plan& plan, int index, double seconds)
 {
   const Track& track = plan.tracks[index];
   double grow, rise, turn;
-  const double range = std::exp(track.At(Range, seconds, &grow)), elevation = track.At(Elevation, seconds, &rise);
-  track.At(Azimuth, seconds, &turn);
+  const double range = std::exp(track[Range].At(seconds, &grow)), elevation = track[Elevation].At(seconds, &rise);
+  track[Azimuth].At(seconds, &turn);
   return Stops[index].unit * range * std::sqrt(grow * grow + rise * rise + std::cos(elevation) * std::cos(elevation) * turn * turn);
 }
 // The turn between two views, with the sign that keeps the turn on the side of `sense`.
@@ -275,20 +313,19 @@ Plan Build()
       {
         // The same direction counts a whole number of turns: take the count that is nearest to the key before.
         elevation = outElevation;
-        azimuth = outAzimuth + 2 * Pi * std::round((track.value[Azimuth].back() - outAzimuth) / (2 * Pi));
+        azimuth = outAzimuth + 2 * Pi * std::round((track[Azimuth].y.back() - outAzimuth) / (2 * Pi));
       }
-      track.time.push_back(key.time);
-      track.value[Range].push_back(std::log(key.range));
-      track.value[Elevation].push_back(elevation);
-      track.value[Azimuth].push_back(azimuth);
-      track.value[Roll].push_back(key.roll * Degree);
+      track[Range].Add(key.time, std::log(key.range));
+      track[Elevation].Add(key.time, elevation);
+      track[Azimuth].Add(key.time, azimuth);
+      track[Roll].Add(key.time, key.roll * Degree);
     }
-    for (int channel = 0; channel < Channels; ++channel) Slopes(track.time, track.value[channel], track.slope[channel]);
+    for (Curve& curve : track) curve.Fit();
   }
   for (int index = 0; index + 1 < StopCount; ++index)
   {
     Flight& flight = plan.flights[index];
-    flight.start = plan.tracks[index].time.back(), flight.end = plan.tracks[index + 1].time.front();
+    flight.start = End(plan.tracks[index]), flight.end = Start(plan.tracks[index + 1]);
     flight.from = PlaceAt(plan, index, flight.start);
     const Vec3d way = PlaceAt(plan, index + 1, flight.end) - flight.from;
     flight.length = Length(way);
@@ -300,8 +337,8 @@ Plan Build()
     // The side of the turn stays as set here for the whole pan. A turn of nearly half a circle has two ways
     // of the same length: the camera then always turns to the right.
     const Vec3d eye = PlaceAt(plan, index, flight.panStart);
-    const Axes from = LookAt(Stops[index], eye, plan.tracks[index].At(Roll, flight.panStart));
-    const Axes to = LookAt(Stops[index + 1], eye, plan.tracks[index + 1].At(Roll, flight.end));
+    const Axes from = LookAt(Stops[index], eye, plan.tracks[index][Roll].At(flight.panStart));
+    const Axes to = LookAt(Stops[index + 1], eye, plan.tracks[index + 1][Roll].At(flight.end));
     Quat turn = TurnOf(to) * Inverse(TurnOf(from));
     if (turn.w < 0) turn = {-turn.w, -turn.x, -turn.y, -turn.z};
     const bool halfCircle = Dot(from.forward, to.forward) < -0.87;
@@ -326,25 +363,37 @@ Pose PoseAt(double seconds)
   Pose pose;
   pose.fade = Smooth(0, RiseSeconds, t) * (1 - Smooth(SeamStart - SeamFade, SeamStart, t));
   int index = 0;
-  while (index + 1 < StopCount && t >= plan.tracks[index + 1].time.front()) ++index;
+  while (index + 1 < StopCount && t >= Start(plan.tracks[index + 1])) ++index;
   const Track& track = plan.tracks[index];
   const Stop& stop = Stops[index];
   const bool last = index + 1 == StopCount;
-  if (last || t <= track.time.back())
+  if (last || t <= End(track))
   {
     // At a stop: the camera follows the keys of the object.
     pose.stop = index;
-    pose.range = std::exp(track.At(Range, t));
-    pose.away = Direction(stop, track.At(Elevation, t), track.At(Azimuth, t));
+    pose.range = std::exp(track[Range].At(t));
+    pose.away = Direction(stop, track[Elevation].At(t), track[Azimuth].At(t));
+    pose.speed = SpeedAt(plan, index, t);
+    if (last && t > FallStart)
+    {
+      // The fall: straight down from the place of the last key.
+      pose.range = FallRadius(t - FallStart, pose.release);
+      pose.speed = t < SeamStart ? 2 * FilmRate * pose.release * std::sqrt(pose.range) * stop.unit : 0;
+    }
     pose.eye = stop.place + pose.away * (pose.range * stop.unit);
-    pose.speed = SpeedAt(plan, index, std::min(t, track.time.back()));
-    if (t > track.time.back()) pose.speed = 0;
-    Axes axes = LookAt(stop, pose.eye, track.At(Roll, t));
-    if (!last && t > plan.flights[index].panStart)
+    Axes axes = LookAt(stop, pose.eye, track[Roll].At(t));
+    if (last)
+    {
+      // The end of the hour: the view holds the path and lifts off the hole on the way in.
+      pose.steady = Smooth(FallStart - 45, FallStart - 10, t);
+      const double lift = FallView().At(-std::log(pose.range));
+      axes = {axes.right, axes.up * std::cos(lift) - axes.forward * std::sin(lift), axes.forward * std::cos(lift) + axes.up * std::sin(lift)};
+    }
+    else if (t > plan.flights[index].panStart)
     {
       const Flight& flight = plan.flights[index];
       const double share = (t - flight.panStart) / (flight.panEnd - flight.panStart);
-      const Axes ahead = LookAt(Stops[index + 1], pose.eye, plan.tracks[index + 1].At(Roll, flight.end));
+      const Axes ahead = LookAt(Stops[index + 1], pose.eye, plan.tracks[index + 1][Roll].At(flight.end));
       axes = Pan(axes, ahead, share * share * share * (share * (6 * share - 15) + 10), flight.sense);
     }
     pose.right = axes.right, pose.up = axes.up, pose.forward = axes.forward;
@@ -364,12 +413,12 @@ Pose PoseAt(double seconds)
   const Vec3d offset = pose.eye - focus.place;
   pose.range = Length(offset) / focus.unit;
   pose.away = Unit(offset);
-  const Axes ahead = LookAt(Stops[index + 1], pose.eye, plan.tracks[index + 1].At(Roll, flight.end));
+  const Axes ahead = LookAt(Stops[index + 1], pose.eye, plan.tracks[index + 1][Roll].At(flight.end));
   Axes axes = ahead;
   if (t < flight.panEnd)
   {
     const double part = (t - flight.panStart) / (flight.panEnd - flight.panStart);
-    axes = Pan(LookAt(stop, pose.eye, track.At(Roll, flight.start)), ahead, part * part * part * (part * (6 * part - 15) + 10), flight.sense);
+    axes = Pan(LookAt(stop, pose.eye, track[Roll].At(flight.start)), ahead, part * part * part * (part * (6 * part - 15) + 10), flight.sense);
   }
   pose.right = axes.right, pose.up = axes.up, pose.forward = axes.forward;
   return pose;

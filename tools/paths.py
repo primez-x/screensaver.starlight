@@ -25,6 +25,19 @@ def camera_state(radius, fall=None):
     return radius, beta, w, 1 / math.sqrt(1 - w * w)
 
 
+def falling(radius, share):
+    """A camera that lets go of a hover: the proper radial speed is `share` (0 to 1) of sqrt(2 / radius), the speed of free fall."""
+    if not (radius > 0 and 0 <= share <= 1):
+        raise ValueError('no camera can fall with that share of the free-fall speed')
+    # In the rain frame the proper radial speed of the camera is gamma (w - beta). That speed is -share beta.
+    beta = math.sqrt(2 / radius)
+    fall = share * beta
+    root = 1 - beta * beta + fall * fall
+    if root < 0:
+        raise ValueError('no camera can fall that slowly at radius %.3f' % radius)
+    return camera_state(radius, (beta - fall * math.sqrt(root)) / (1 + fall * fall))
+
+
 def rays(alpha, state):
     """Light that arrives from look directions at angle `alpha` from the hole direction (camera frame).
 

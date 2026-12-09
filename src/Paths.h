@@ -10,6 +10,9 @@ namespace starlight
 struct CameraState { double radius, beta, w, gamma; };
 CameraState Hovering(double radius);               // radius must exceed 2
 CameraState Moving(double radius, double w);       // |w| < 1; w = 0 is free fall
+// A camera that lets go of a hover: the proper radial speed of the camera is `share` (0 to 1) of sqrt(2 / radius),
+// the speed of free fall. A share of 0 hovers and a share of 1 falls freely. Inside the horizon a small share cannot exist.
+CameraState Falling(double radius, double share);
 // Light that arrives from a look direction at angle `alpha` from the hole direction (camera frame).
 struct Arrival
 {
