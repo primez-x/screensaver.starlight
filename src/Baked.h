@@ -32,6 +32,10 @@ inline constexpr float ClusterStars[12][7] = {
 };
 inline constexpr int PlanetWidth = 2048, PlanetHeight = 1024, RingCount = 4096, MoonWidth = 1024, MoonHeight = 512;
 inline constexpr float PlanetPolar = 0.902f, RingInner = 1.20f, RingOuter = 2.36f;   // planet radii
+// The top view of the galaxy: samples per edge, the place of the Sun in the picture (from the left, from the top;
+// the centre of the galaxy lies above the Sun), the width of the picture in kiloparsecs. The count of far galaxies.
+inline constexpr int GalaxyMap = 2048, FarGalaxies = 900;
+inline constexpr float GalaxySun[2] = {0.5f, 0.6903f}, GalaxyWidth = 40.8f;
 inline constexpr int CloudSize = 128, NebulaSize = 128;
 // The nebula, in nebula radii: half size of the column cube, place of the star group, offset into the cloud noise,
 // and the gas column of column texel 255.

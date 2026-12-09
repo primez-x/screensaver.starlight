@@ -28,6 +28,10 @@ constexpr float NebulaShine[3] = {0.35f, 0.50f, 1.0f};
 constexpr float DustGain = 3.2f, DustFibres = 0.93f, DustSeed = 0.37f, DustSteps = 64;
 constexpr float DustShine[3] = {0.26f, 0.46f, 1.0f};
 static_assert(sizeof(Lamp) == 4 * sizeof(float), "the lamps go to the dust shader as rows of four numbers");
+// The look of the galaxy model: light gain (the band of the model then equals the sky map at the place of the Sun),
+// dust strength, height of the star layer in kiloparsecs, march steps of a flat ray, height levels of a steep ray.
+constexpr float GalaxyGain = 0.0018f, GalaxyDust = 1, GalaxyHeight = 0.11f, GalaxySteps = 160, GalaxyLevels = 48;
+static_assert(sizeof(Point) == 8 * sizeof(float), "the file of the far galaxies holds rows in the layout of Point");
 // A cloud march takes few steps and shifts the steps from pixel to pixel. Without a blur that shift shows as a weave
 // in the cloud. Sigma of the blur in pixels of the cloud target.
 constexpr float CloudBlur = 0.8f;
@@ -168,12 +172,13 @@ bool Renderer::Init(const std::string& dataFolder)
   Release();
   m_error.clear();
   glGetIntegerv(GL_FRAMEBUFFER_BINDING, &m_screen);
-  std::vector<unsigned char> stars, sky, noise, atlas, planet, rings, moon, clouds, column;
+  std::vector<unsigned char> stars, sky, noise, atlas, planet, rings, moon, clouds, column, map, far;
   unsigned starHeader[3] = {baked::Stars, 7, 0}, skyHeader[3] = {baked::Face, baked::Face, 3};
   unsigned noiseHeader[3] = {baked::NoiseWidth, baked::NoiseHeight, 1}, atlasHeader[3] = {baked::AtlasWidth, baked::AtlasHeight, 1};
   unsigned planetHeader[3] = {baked::PlanetWidth, baked::PlanetHeight, 3}, ringHeader[3] = {baked::RingCount, 1, 4};
   unsigned moonHeader[3] = {baked::MoonWidth, baked::MoonHeight, 3};
   unsigned cloudHeader[3] = {baked::CloudSize, baked::CloudSize, 3}, columnHeader[3] = {baked::NebulaSize, baked::NebulaSize, 1};
+  unsigned mapHeader[3] = {baked::GalaxyMap, baked::GalaxyMap, 3}, farHeader[3] = {baked::FarGalaxies, 8, 0};
   const size_t cloudCells = static_cast<size_t>(baked::CloudSize) * baked::CloudSize * baked::CloudSize;
   const size_t columnCells = static_cast<size_t>(baked::NebulaSize) * baked::NebulaSize * baked::NebulaSize;
   if (!Load(dataFolder + "stars.bin", starHeader, stars, static_cast<size_t>(baked::Stars) * 7 * sizeof(float))
@@ -183,7 +188,9 @@ bool Renderer::Init(const std::string& dataFolder)
       || !Load(dataFolder + "planet.bin", planetHeader, planet, static_cast<size_t>(baked::PlanetWidth) * baked::PlanetHeight * 3)
       || !Load(dataFolder + "rings.bin", ringHeader, rings, static_cast<size_t>(baked::RingCount) * 4)
       || !Load(dataFolder + "moon.bin", moonHeader, moon, static_cast<size_t>(baked::MoonWidth) * baked::MoonHeight * 3)
-      || !Load(dataFolder + "clouds.bin", cloudHeader, clouds, cloudCells * 3) || !Load(dataFolder + "nebula.bin", columnHeader, column, columnCells))
+      || !Load(dataFolder + "clouds.bin", cloudHeader, clouds, cloudCells * 3) || !Load(dataFolder + "nebula.bin", columnHeader, column, columnCells)
+      || !Load(dataFolder + "galaxy.bin", mapHeader, map, static_cast<size_t>(baked::GalaxyMap) * baked::GalaxyMap * 3)
+      || !Load(dataFolder + "galaxies.bin", farHeader, far, static_cast<size_t>(baked::FarGalaxies) * sizeof(Point)))
     return false;
   m_sky = Program(shader::ScreenVert, shader::LensSkyFrag);
   m_field = Program(shader::FieldVert, shader::PointsFrag);
@@ -193,6 +200,7 @@ bool Renderer::Init(const std::string& dataFolder)
   m_globe = Program(shader::ScreenVert, shader::PlanetFrag);
   m_nebula = Program(shader::ScreenVert, shader::NebulaFrag);
   m_dust = Program(shader::ScreenVert, shader::DustFrag);
+  m_galaxy = Program(shader::ScreenVert, shader::GalaxyFrag);
   m_copy = Program(shader::ScreenVert, shader::CopyFrag);
   m_sun = Program(shader::ScreenVert, shader::SunFrag);
   m_blur = Program(shader::ScreenVert, shader::BlurFrag);
@@ -200,10 +208,10 @@ bool Renderer::Init(const std::string& dataFolder)
   m_pack = Program(shader::ScreenVert, shader::PackFrag);
   m_glyph = Program(shader::GlyphVert, shader::GlyphFrag);
   const float quad[] = {-1, -1, 1, -1, -1, 1, 1, 1};
-  unsigned buffers[6];
-  glGenBuffers(6, buffers);
+  unsigned buffers[7];
+  glGenBuffers(7, buffers);
   m_quadBuffer = buffers[0], m_starBuffer = buffers[1], m_bodyBuffer = buffers[2], m_textBuffer = buffers[3];
-  m_reads[0] = buffers[4], m_reads[1] = buffers[5];
+  m_reads[0] = buffers[4], m_reads[1] = buffers[5], m_farBuffer = buffers[6];
   glBindBuffer(GL_ARRAY_BUFFER, m_quadBuffer);
   glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
   // The star file holds the vertex layout of the star shader: place, light at 10 parsecs, colour. Brightest star first.
@@ -211,6 +219,9 @@ bool Renderer::Init(const std::string& dataFolder)
   glBufferData(GL_ARRAY_BUFFER, stars.size(), stars.data(), GL_STATIC_DRAW);
   glBindBuffer(GL_ARRAY_BUFFER, m_bodyBuffer);
   glBufferData(GL_ARRAY_BUFFER, MaxBodies * sizeof(Point), nullptr, GL_STREAM_DRAW);
+  // The far galaxies: free point lights in the layout of Point.
+  glBindBuffer(GL_ARRAY_BUFFER, m_farBuffer);
+  glBufferData(GL_ARRAY_BUFFER, far.size(), far.data(), GL_STATIC_DRAW);
   glBindBuffer(GL_ARRAY_BUFFER, 0);
   for (unsigned read : m_reads)
   {
@@ -233,6 +244,7 @@ bool Renderer::Init(const std::string& dataFolder)
   m_planetMap = Texture2D(GL_RGB8, baked::PlanetWidth, baked::PlanetHeight, GL_RGB, GL_UNSIGNED_BYTE, planet.data(), true, true);
   m_ringMap = Texture2D(GL_RGBA8, baked::RingCount, 1, GL_RGBA, GL_UNSIGNED_BYTE, rings.data(), true, false);
   m_moonMap = Texture2D(GL_RGB8, baked::MoonWidth, baked::MoonHeight, GL_RGB, GL_UNSIGNED_BYTE, moon.data(), true, true);
+  m_map = Texture2D(GL_RGB8, baked::GalaxyMap, baked::GalaxyMap, GL_RGB, GL_UNSIGNED_BYTE, map.data(), true, false);
   // The volumes of the nebula: the cloud noise tiles, the gas column ends at the cube.
   const auto volume = [](int internal, int size, unsigned format, const void* data, bool repeat)
   {
@@ -270,10 +282,10 @@ bool Renderer::Init(const std::string& dataFolder)
 
 void Renderer::Release()
 {
-  const unsigned buffers[] = {m_quadBuffer, m_starBuffer, m_bodyBuffer, m_textBuffer, m_reads[0], m_reads[1]};
-  const unsigned textures[] = {m_cube, m_noise, m_atlas, m_bend, m_images, m_orbit, m_planetMap, m_ringMap, m_moonMap, m_clouds, m_column};
-  glDeleteBuffers(6, buffers);
-  glDeleteTextures(11, textures);
+  const unsigned buffers[] = {m_quadBuffer, m_starBuffer, m_bodyBuffer, m_textBuffer, m_farBuffer, m_reads[0], m_reads[1]};
+  const unsigned textures[] = {m_cube, m_noise, m_atlas, m_bend, m_images, m_orbit, m_planetMap, m_ringMap, m_moonMap, m_clouds, m_column, m_map};
+  glDeleteBuffers(7, buffers);
+  glDeleteTextures(12, textures);
   m_uniforms.clear();
   const auto drop = [](Target& target)
   {
@@ -284,13 +296,13 @@ void Renderer::Release()
   drop(m_scene), drop(m_cloud[0]), drop(m_cloud[1]), drop(m_meter), drop(m_packed);
   for (auto& level : m_glow)
     for (Target& target : level) drop(target);
-  for (unsigned* program : {&m_sky, &m_field, &m_points, &m_disk, &m_beam, &m_globe, &m_nebula, &m_dust, &m_copy, &m_sun, &m_blur, &m_tone, &m_pack, &m_glyph})
+  for (unsigned* program : {&m_sky, &m_field, &m_points, &m_disk, &m_beam, &m_globe, &m_nebula, &m_dust, &m_copy, &m_sun, &m_blur, &m_tone, &m_pack, &m_glyph, &m_galaxy})
   {
     if (*program) glDeleteProgram(*program);
     *program = 0;
   }
-  m_quadBuffer = m_starBuffer = m_bodyBuffer = m_textBuffer = m_reads[0] = m_reads[1] = 0;
-  m_cube = m_noise = m_atlas = m_bend = m_images = m_orbit = m_planetMap = m_ringMap = m_moonMap = m_clouds = m_column = 0;
+  m_quadBuffer = m_starBuffer = m_bodyBuffer = m_textBuffer = m_farBuffer = m_reads[0] = m_reads[1] = 0;
+  m_cube = m_noise = m_atlas = m_bend = m_images = m_orbit = m_planetMap = m_ringMap = m_moonMap = m_clouds = m_column = m_map = 0;
   m_tableRadius = m_tableSpeed = 0;
   m_exposure = 1, m_mean = 0, m_frames = 0;
   m_ready = false;
@@ -404,6 +416,21 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
       glDrawArrays(GL_POINTS, 0, count);
     }
   };
+  // The point lights of one buffer in the layout of Point.
+  const auto points = [&](unsigned buffer, int count, float gain)
+  {
+    glBlendFunc(GL_ONE, GL_ONE);
+    glUseProgram(m_points);
+    glBindBuffer(GL_ARRAY_BUFFER, buffer);
+    glEnableVertexAttribArray(1);
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(Point), nullptr);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Point), reinterpret_cast<void*>(offsetof(Point, light)));
+    glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, sizeof(Point), reinterpret_cast<void*>(offsetof(Point, soft)));
+    lights(m_points, gain, count);
+    glDisableVertexAttribArray(1);
+    glDisableVertexAttribArray(2);
+  };
   const auto beam = [&](float half)
   {
     looking(m_beam);
@@ -453,6 +480,26 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   Quad();
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+
+  // Outside the star layer of the galaxy: the far galaxies, then the model of the galaxy over the sky.
+  const GalaxyView& galaxy = frame.galaxy;
+  glEnable(GL_BLEND);
+  if (galaxy.far > 0) points(m_farBuffer, baked::FarGalaxies, frame.fade * galaxy.far);
+  if (galaxy.gain > 0)
+  {
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    looking(m_galaxy);
+    // Column-major: galactic direction = (x, y, z) . sky direction
+    const float axes[9] = {galaxy.x.x, galaxy.y.x, galaxy.z.x, galaxy.x.y, galaxy.y.y, galaxy.z.y, galaxy.x.z, galaxy.y.z, galaxy.z.z};
+    glUniformMatrix3fv(At(m_galaxy, "uGalactic"), 1, GL_FALSE, axes);
+    vec3(m_galaxy, "uEye", galaxy.eye);
+    glUniform4f(At(m_galaxy, "uMapPlace"), baked::GalaxySun[0], baked::GalaxySun[1], 1 / baked::GalaxyWidth, baked::GalaxyMap / baked::GalaxyWidth);
+    glUniform4f(At(m_galaxy, "uLook"), GalaxyGain * frame.fade * galaxy.gain, GalaxyDust, GalaxyHeight, GalaxySteps);
+    glUniform2f(At(m_galaxy, "uDetail"), GalaxyLevels, 2 * tanY / sceneHeight);
+    Bind(At(m_galaxy, "uMap"), 0, GL_TEXTURE_2D, m_map);
+    Quad();
+    glBindTexture(GL_TEXTURE_2D, 0);
+  }
 
   // 2. The stars, each at a place in space, as additive points.
   glEnable(GL_BLEND);
@@ -619,18 +666,9 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   // 9. Point lights: the story bodies, bent by the hole, and free lights.
   if (frame.pointCount > 0)
   {
-    glBlendFunc(GL_ONE, GL_ONE);
-    glUseProgram(m_points);
     glBindBuffer(GL_ARRAY_BUFFER, m_bodyBuffer);
     glBufferSubData(GL_ARRAY_BUFFER, 0, frame.pointCount * sizeof(Point), frame.points.data());
-    glEnableVertexAttribArray(1);
-    glEnableVertexAttribArray(2);
-    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(Point), nullptr);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Point), reinterpret_cast<void*>(offsetof(Point, light)));
-    glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, sizeof(Point), reinterpret_cast<void*>(offsetof(Point, soft)));
-    lights(m_points, frame.fade, frame.pointCount);
-    glDisableVertexAttribArray(1);
-    glDisableVertexAttribArray(2);
+    points(m_bodyBuffer, frame.pointCount, frame.fade);
   }
 
   // 10. Glow: blurred copies of the scene at four sizes, read from the smaller levels of the scene.

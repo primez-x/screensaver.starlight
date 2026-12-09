@@ -360,6 +360,12 @@ float GlideAt(const Glide& glide, float phase, double seconds)
   return glide.centre + glide.travel * static_cast<float>(wave);
 }
 
+Handover HandoverAt(float height)
+{
+  const float rise = std::clamp((height - OpenLow) / (OpenHigh - OpenLow), 0.0f, 1.0f);
+  return {1 - Smooth(SkyLow, SkyHigh, height), 1 - Smooth(StarsLow, StarsHigh, height), std::pow(OpenMost, rise)};
+}
+
 float NextExposure(float exposure, float mean, float target, float limit, float seconds)
 {
   // The meter value is two frames old. With more than 4 / 27 of the gap per frame the exposure swings round the target.
@@ -400,13 +406,24 @@ Frame Scene::At(double seconds) const
   frame.right = turned({1, 0, 0}), frame.up = turned({0, 1, 0}), frame.forward = turned({0, 0, 1});
   frame.clockX = GlideAt(ClockX, m_phase[2], seconds);
   frame.clockY = GlideAt(ClockY, m_phase[3], seconds);
-  // High over the plane of the galaxy the camera leaves the layer of the stars: the sky map and the stars fade.
-  int galaxy = 0;
-  while (StopAt(galaxy).object != Object::Galaxy) ++galaxy;
-  const float layer = 1 - Smooth(400, 2000, static_cast<float>(std::fabs(Dot(pose.eye, StopAt(galaxy).axis))));
-  frame.sky = (m_settings.deep ? 1.0f : 0.35f) * layer;
-  frame.stars = layer;
+  // High over the plane of the galaxy the camera leaves the layer of the stars: the model of the galaxy and the far
+  // galaxies take over, and the camera opens up. The camera then exposes for the galaxy as the design round set.
+  const Stop& galaxy = StopOf(Object::Galaxy);
+  const Handover handover = HandoverAt(static_cast<float>(std::fabs(Dot(pose.eye, galaxy.axis))));
+  const float style = m_settings.deep ? 1.0f : 0.35f;
+  frame.sky = style * handover.sky * handover.open;
+  frame.stars = handover.stars * handover.open;
+  frame.target = 0.045f - 0.015f * (1 - handover.sky);
   if (pose.fade <= 0) return frame;                       // the black seam of the hour holds no object
+  if (handover.sky < 1 || handover.stars < 1)
+  {
+    GalaxyView& view = frame.galaxy;
+    const Vec3d x = galaxy.node * -1.0, z = galaxy.axis, y = Cross(z, x);
+    view.x = Narrow(x), view.y = Narrow(y), view.z = Narrow(z);
+    view.eye = Narrow(Vec3d{Dot(pose.eye, x), Dot(pose.eye, y), Dot(pose.eye, z)} * 1e-3);
+    view.gain = style * (1 - handover.sky) * handover.open;
+    view.far = (1 - handover.stars) * handover.open;
+  }
   const auto free = [&frame](const Vec3& direction, const Vec3& light, float soft)
   {
     if (frame.pointCount < MaxBodies) frame.points[frame.pointCount++] = {direction, -1, light, soft};

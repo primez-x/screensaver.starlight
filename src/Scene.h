@@ -181,6 +181,27 @@ struct ClusterView
 // 25 radii from the cluster: the dust must end before that stop.
 inline constexpr float ClusterNear = 10, ClusterFar = 24;
 
+// ---- The galaxy view. Near the plane of the galaxy the sky map and the catalogue stars show the Milky Way as the
+// Sun sees the galaxy. High over the plane a model of the galaxy takes over from the sky map, the far galaxies take
+// over from the stars, and the camera opens up for the faint light outside the star layer.
+struct Handover
+{
+  float sky;                     // share of the sky map; the model of the galaxy takes the rest
+  float stars;                   // share of the catalogue stars; the far galaxies take the rest
+  float open;                    // gain on every light of the frame: the opening of the camera
+};
+// Heights over the plane in parsecs. Every other stop stays below 150 parsecs, so the handover starts above that
+// height. The camera opens up by even steps of the exposure once the sky map is gone.
+inline constexpr float SkyLow = 200, SkyHigh = 500, StarsLow = 400, StarsHigh = 1000, OpenLow = 500, OpenHigh = 1200, OpenMost = 256;
+Handover HandoverAt(float height);
+struct GalaxyView
+{
+  Vec3 eye;                      // camera place in kiloparsecs, galactic axes, the Sun at the origin
+  Vec3 x, y, z;                  // galactic axes in sky coordinates: toward the centre, toward longitude 90, north
+  float gain = 0;                // light gain of the model; 0: no model in the frame
+  float far = 0;                 // light gain of the far galaxies
+};
+
 struct Frame
 {
   Vec3 right, up, forward;       // camera axes in sky (ICRS) coordinates; right = forward cross up
@@ -190,6 +211,7 @@ struct Frame
   NebulaView nebula;
   StarView star;
   ClusterView cluster;
+  GalaxyView galaxy;
   std::array<Point, MaxBodies> points;   // story bodies as seen from the camera, and free lights
   int pointCount = 0;
   float sky = 1, stars = 1;      // gain of the sky map and of the star field

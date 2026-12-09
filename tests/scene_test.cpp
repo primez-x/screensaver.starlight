@@ -61,6 +61,15 @@
 //  - the dust is not at the place of the stop, pops in, or shows at another stop;
 //  - the lamps of the dust are not the brightest members of the cluster, or stand at the wrong places;
 //  - the glare of a bright member does not sit on the star.
+// The galaxy view:
+//  - the sky map or the stars lose light, or the model or the far galaxies show, in the window of another stop;
+//  - the model does not take the light that the sky map gives up, or a share jumps, so the band pops;
+//  - the camera opens up while the sky map still shows, so the band of the sky flares;
+//  - the stars flare in the handover, the opening jumps, or the opening is not full at the top of the rise;
+//  - the far galaxies show among the stars at full light;
+//  - the model is not seen from the place of the camera, or the galactic axes are not orthonormal and right-handed
+//    with the first axis toward the centre of the galaxy and the third axis north;
+//  - the camera does not expose for the galaxy as the design round set (3% mean light).
 // Exposure:
 //  - the exposure jumps in one frame, swings round the target with the delay of the light meter, or never reaches the target;
 //  - a black frame drives the exposure to infinity or to a NaN;
@@ -199,7 +208,7 @@ int main()
             && Near(Dot(frame.forward, frame.up), 0) && Near(Dot(frame.forward, frame.right), 0)
             && Length(Cross(frame.forward, frame.up) - frame.right) < 1e-3f, "the camera axes are not orthonormal");
       Check(frame.target > 0.005f && frame.target <= 0.2f && frame.limit > 0 && frame.limit <= ExposureCap, "the frame sets no usable exposure");
-      Check(frame.sky >= 0 && frame.sky <= 1.5f && frame.stars >= 0 && frame.stars <= 1.5f && frame.fade >= 0 && frame.fade <= 1
+      Check(frame.sky >= 0 && frame.sky <= 1.5f && frame.stars >= 0 && frame.stars <= 4 && frame.fade >= 0 && frame.fade <= 1
             && std::isfinite(Length(frame.eye)), "a gain of the frame is out of range");
       Check(Length(frame.eye - Narrow(pose.eye)) <= 1e-4f * (1 + Length(frame.eye)), "the frame is not at the place of the camera path");
       const HoleView& view = frame.hole;
@@ -606,6 +615,70 @@ int main()
       for (double hour = away.keys[0].time; hour <= away.keys[away.count - 1].time; hour += 1)
         Check(AtHour(scene, hour).cluster.share == 0, "the dust of the cluster shows at another stop");
     }
+  }
+
+  // ---- the galaxy view
+  {
+    const Scene scene(8, deep);
+    const float style = deep.deep ? 1.0f : 0.35f;
+    int galaxyStop = 0;
+    while (StopAt(galaxyStop).object != Object::Galaxy) ++galaxyStop;
+    const Stop& stop = StopAt(galaxyStop);
+    // The handover by the height over the plane of the galaxy.
+    float lastOpen = 1;
+    for (float height = 0; height < 20000; height += 1)
+    {
+      const Handover at = HandoverAt(height);
+      Check(at.sky >= 0 && at.sky <= 1 && at.stars >= 0 && at.stars <= 1 && at.open >= 1 && at.open <= OpenMost, "a share of the handover is out of range");
+      Check(at.sky == 0 || at.open == 1, "the camera opens up while the sky map still shows");
+      Check(at.stars * at.open <= 4, "the stars flare in the handover");
+      Check(at.stars == 1 || at.sky < 1, "the far galaxies show while the sky map is at full light");
+      Check(at.open >= lastOpen && at.open <= lastOpen * 1.02f, "the opening jumps");
+      lastOpen = at.open;
+    }
+    Check(HandoverAt(150).sky == 1 && HandoverAt(150).stars == 1 && HandoverAt(150).open == 1, "the handover starts inside the heights of the other stops");
+    Check(HandoverAt(20000).sky == 0 && HandoverAt(20000).stars == 0 && HandoverAt(20000).open == OpenMost, "the handover does not end");
+    // Every other stop keeps the sky of the Sun at full light.
+    for (int other = 0; other < StopCount; ++other)
+    {
+      const Stop& away = StopAt(other);
+      if (away.object == Object::Galaxy) continue;
+      for (double hour = away.keys[0].time; hour <= away.keys[away.count - 1].time; hour += 1)
+      {
+        const Frame frame = AtHour(scene, hour);
+        Check(frame.sky == style && frame.stars == 1 && frame.galaxy.gain == 0 && frame.galaxy.far == 0 && frame.target >= 0.045f,
+              "the sky of another stop loses light to the galaxy view");
+      }
+    }
+    // The rise and the return.
+    bool top = false, mixed = false;
+    float before[3] = {-1, -1, -1};
+    for (double hour = stop.keys[0].time - 10; hour < stop.keys[stop.count - 1].time + 10; hour += 0.25)
+    {
+      const Frame frame = AtHour(scene, hour);
+      const Pose pose = PoseAt(hour);
+      const GalaxyView& view = frame.galaxy;
+      const Handover at = HandoverAt(static_cast<float>(std::fabs(Dot(pose.eye, stop.axis))));
+      Check(Near(frame.sky, style * at.sky * at.open, 1e-4f) && Near(frame.stars, at.stars * at.open, 1e-3f * at.open), "the sky or the stars do not follow the handover");
+      Check(Near(view.gain, style * (1 - at.sky) * at.open, 1e-3f * at.open) && Near(view.far, (1 - at.stars) * at.open, 1e-3f * at.open),
+            "the model or the far galaxies do not follow the handover");
+      if (before[0] >= 0)
+        Check(std::fabs(at.sky - before[0]) < 0.2f && std::fabs(at.stars - before[1]) < 0.2f && at.open < before[2] * 1.42f && at.open > before[2] / 1.42f,
+              "a share of the handover jumps on the route");
+      before[0] = at.sky, before[1] = at.stars, before[2] = at.open;
+      Check(frame.target >= 0.03f - 1e-6f && frame.target <= 0.045f + 1e-6f && (at.sky > 0 || Near(frame.target, 0.03f, 1e-6f)) && (at.sky < 1 || Near(frame.target, 0.045f, 1e-6f)),
+            "the camera does not expose for the galaxy as the design round set");
+      top |= at.open == OpenMost && view.far == OpenMost;
+      mixed |= at.sky > 0 && at.sky < 1;
+      if (view.gain == 0) continue;
+      Check(Near(Length(view.x), 1) && Near(Length(view.y), 1) && Near(Length(view.z), 1) && Near(Dot(view.x, view.y), 0) && Near(Dot(view.x, view.z), 0)
+            && Length(Cross(view.x, view.y) - view.z) < 1e-3f, "the galactic axes are not orthonormal and right-handed");
+      Check(Dot(view.x, Unit(Narrow(stop.place))) > 0.9999f && Dot(view.z, Narrow(stop.axis)) > 0.9999f, "the galactic axes do not point at the centre of the galaxy and north");
+      const Vec3 eye{static_cast<float>(Dot(pose.eye, Wide(view.x)) / 1000), static_cast<float>(Dot(pose.eye, Wide(view.y)) / 1000),
+                     static_cast<float>(Dot(pose.eye, Wide(view.z)) / 1000)};
+      Check(Length(view.eye - eye) < 1e-4f * (1 + Length(eye)), "the model is not seen from the place of the camera");
+    }
+    Check(top && mixed, "the rise never shows the handover or the full opening");
   }
 
   // ---- the far hole

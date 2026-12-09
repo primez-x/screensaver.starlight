@@ -22,7 +22,7 @@
 //   level activity jet jetFront disk / point direction(3) lens light(3) soft / clock hours minutes day month
 //   star direction(3) light / globe centre(3) axis(3) prime(3) scale polar ringInner ringOuter haze tint(3) moon disc
 //   nebula eye(3) x(3) y(3) z(3) share / sun centre(3) drift disc
-//   cluster eye(3) share / lamp place(3) power (up to 8 lines)
+//   cluster eye(3) share / lamp place(3) power (up to 8 lines) / galaxy eye(3) x(3) y(3) z(3) gain far
 #include "Journey.h"
 #include "Renderer.h"
 #include <EGL/egl.h>
@@ -96,6 +96,11 @@ Job ReadSpec(const std::string& path)
     else if (key == "clock") in >> job.clock.hours >> job.clock.minutes >> job.clock.day >> job.clock.month;
     else if (key == "star") frame.planet.star = vec(in), in >> frame.planet.starLight;
     else if (key == "sun") frame.star.centre = vec(in), in >> frame.star.drift >> frame.star.disc;
+    else if (key == "galaxy")
+    {
+      GalaxyView& view = frame.galaxy;
+      view.eye = vec(in), view.x = vec(in), view.y = vec(in), view.z = vec(in), in >> view.gain >> view.far;
+    }
     else if (key == "cluster") frame.cluster.eye = vec(in), in >> frame.cluster.share;
     else if (key == "lamp" && frame.cluster.lamps < ClusterLamps)
     {
@@ -147,6 +152,12 @@ void WriteSpec(const std::string& path, const Job& job, float exposure)
     out << "nebula";
     vec(frame.nebula.eye), vec(frame.nebula.x), vec(frame.nebula.y), vec(frame.nebula.z);
     out << ' ' << frame.nebula.share << '\n';
+  }
+  if (frame.galaxy.gain > 0 || frame.galaxy.far > 0)
+  {
+    out << "galaxy";
+    vec(frame.galaxy.eye), vec(frame.galaxy.x), vec(frame.galaxy.y), vec(frame.galaxy.z);
+    out << ' ' << frame.galaxy.gain << ' ' << frame.galaxy.far << '\n';
   }
   if (frame.cluster.share > 0)
   {

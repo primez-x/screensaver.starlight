@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bake the Starlight screensaver data: the real sky, the disk gas, the ringed planet, the nebula and the clock glyphs.
+"""Bake the Starlight screensaver data: the real sky, the disk gas, the ringed planet, the nebula, the galaxy and the clock glyphs.
 
 Offline development tool (NumPy, Pillow, OpenEXR). The output under
 ``resources/data`` and ``src/Baked.h`` is committed, so a build needs no Python.
@@ -8,9 +8,12 @@ Inputs:
 - ``--cosmos``: ``skin.starlight/tools``. ``render_cosmos`` holds shared image helpers.
 - ``--data``: a folder with
   ``milkyway_2020_4k.exr`` (NASA/GSFC Scientific Visualization Studio, Deep Star
-  Maps 2020, https://svs.gsfc.nasa.gov/4851, ICRF plate carree), and
+  Maps 2020, https://svs.gsfc.nasa.gov/4851, ICRF plate carree),
   ``hipparcos.tsv`` (ESA Hipparcos catalogue I/239 from VizieR: tab-separated
-  HIP, RAICRS, DEICRS, Vmag, B-V, Plx, e_Plx; Vmag below 9.5).
+  HIP, RAICRS, DEICRS, Vmag, B-V, Plx, e_Plx; Vmag below 9.5), and
+  ``milkyway_top.jpg`` (top view of the Milky Way, artist's concept ssc2008-10a1,
+  NASA/JPL-Caltech/R. Hurt (SSC/Caltech),
+  https://www.spitzer.caltech.edu/image/ssc2008-10a1-the-milky-way-galaxy, 3000 pixels square).
 
 The light paths round the hole are not baked: ``src/Paths.cpp`` computes them for the camera of each frame.
 """
@@ -57,6 +60,12 @@ CLUSTER_DEPTH = 1.3                    # scatter of the members along the line o
 CLUSTER_MODEL = 260                    # model members: the faint stars of the cluster that the catalogue does not hold
 CLUSTER_BRIGHT = 12                    # brightest members in Baked.h: these light the dust and show a glare
 FAR_STAR = 1500.0                      # parsecs: the place of a star without a usable distance
+# The top view of the galaxy: samples per edge; the place of the Sun in the picture (from the left, from the top;
+# longitude 0 points up); the width of the picture in kiloparsecs.
+GALAXY_MAP = 2048
+GALAXY_SUN = (0.5, 0.6903)
+GALAXY_WIDTH = 40.8
+FAR_GALAXIES = 900                     # faint smudges at infinity: the far galaxies of the deep sky
 MONTHS = ("JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY",
           "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER")
 
@@ -155,6 +164,20 @@ def stars(path):
     members = np.concatenate([field[member], model])
     members = members[np.argsort(-members[:, 3], kind="stable")]
     return np.concatenate([members, others]), len(members), centre
+
+
+def far_galaxies():
+    """The far galaxies as free point lights: direction, -1 (no lens), light, size in pixels.
+
+    The camera shows them only where the exposure opens up, outside the star layer of the Milky Way.
+    """
+    rng = np.random.default_rng(21)
+    direction = rng.normal(size=(FAR_GALAXIES, 3))
+    direction /= np.linalg.norm(direction, axis=1, keepdims=True)
+    light = (.0005 * rng.pareto(2.0, FAR_GALAXIES).clip(0, 14) + .0003)[:, None] * np.stack(
+        [np.ones(FAR_GALAXIES), rng.uniform(.72, .95, FAR_GALAXIES), rng.uniform(.5, .9, FAR_GALAXIES)], -1)
+    soft = rng.uniform(.6, 2.0, FAR_GALAXIES)
+    return np.concatenate([direction, -np.ones((FAR_GALAXIES, 1)), light, soft[:, None]], -1).astype(np.float32)
 
 
 def sky_cube(rc, path):
@@ -417,6 +440,10 @@ inline constexpr float ClusterStars[{CLUSTER_BRIGHT}][7] = {{
 }};
 inline constexpr int PlanetWidth = {PLANET[0]}, PlanetHeight = {PLANET[1]}, RingCount = {RINGS}, MoonWidth = {MOON[0]}, MoonHeight = {MOON[1]};
 inline constexpr float PlanetPolar = {PLANET_POLAR:.3f}f, RingInner = {RING_IN:.2f}f, RingOuter = {RING_OUT:.2f}f;   // planet radii
+// The top view of the galaxy: samples per edge, the place of the Sun in the picture (from the left, from the top;
+// the centre of the galaxy lies above the Sun), the width of the picture in kiloparsecs. The count of far galaxies.
+inline constexpr int GalaxyMap = {GALAXY_MAP}, FarGalaxies = {FAR_GALAXIES};
+inline constexpr float GalaxySun[2] = {{{GALAXY_SUN[0]}f, {GALAXY_SUN[1]}f}}, GalaxyWidth = {GALAXY_WIDTH}f;
 inline constexpr int CloudSize = {CLOUDS}, NebulaSize = {NEBULA};
 // The nebula, in nebula radii: half size of the column cube, place of the star group, offset into the cloud noise,
 // and the gas column of column texel 255.
@@ -441,7 +468,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cosmos", type=Path, default=ROOT.parent / "skin.starlight/tools")
     parser.add_argument("--data", type=Path, required=True)
-    parser.add_argument("--only", nargs="*", default=[], help="stars, sky, gas, planet, nebula, glyphs")
+    parser.add_argument("--only", nargs="*", default=[], help="stars, sky, gas, planet, nebula, galaxy, glyphs")
     args = parser.parse_args()
     sys.path.insert(0, str(args.cosmos))
     import render_cosmos as rc
@@ -467,6 +494,10 @@ def main():
         write("clouds.bin", (CLOUDS, CLOUDS, 3), np.clip(np.round(volume * 255), 0, 255).astype(np.uint8))
         # The column comes from the bytes of the noise, as the shaders read them.
         write("nebula.bin", (NEBULA, NEBULA, 1), coded(nebula_column(np.round(volume * 255).astype(np.float32) / 255) / COLUMN_MAX))
+    if wanted("galaxy"):
+        top = Image.open(args.data / "milkyway_top.jpg").convert("RGB").resize((GALAXY_MAP, GALAXY_MAP), Image.LANCZOS)
+        write("galaxy.bin", (GALAXY_MAP, GALAXY_MAP, 3), np.asarray(top))
+        write("galaxies.bin", (FAR_GALAXIES, 8, 0), far_galaxies())
     (ROOT / "src").mkdir(exist_ok=True)
     (ROOT / "src/Baked.h").write_text(header(catalogue, members, centre, cells, pad, glyph_scale, rings))
     print("stars", len(catalogue), "glyphs", len(cells))
