@@ -1,26 +1,17 @@
 #pragma once
-// The Starlight scene as a pure function of time: the camera, the hole, the story and the clock.
-// No graphics calls, so host tests can check every motion and safety rule.
+// The Starlight scene as a pure function of time: what the camera of the journey sees, the story at the hole,
+// the exposure and the clock. Journey.h holds the camera path. No graphics calls, so host tests can check every rule.
+#include "Vector.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
 namespace starlight
 {
-struct Vec3
-{
-  float x = 0, y = 0, z = 0;
-  Vec3 operator+(const Vec3& o) const { return {x + o.x, y + o.y, z + o.z}; }
-  Vec3 operator-(const Vec3& o) const { return {x - o.x, y - o.y, z - o.z}; }
-  Vec3 operator*(float s) const { return {x * s, y * s, z * s}; }
-};
-inline float Dot(const Vec3& a, const Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-inline Vec3 Cross(const Vec3& a, const Vec3& b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
-inline Vec3 Unit(const Vec3& a) { return a * (1.0f / std::sqrt(Dot(a, a))); }
-
 // The 1920 x 1080 layout that all screen positions use.
 inline constexpr float ScreenWidth = 1920, ScreenHeight = 1080;
 // Glide ranges (centre, half travel in pixels, seconds for one pass). Each axis has an own period.
-// The hole periods spread the bright inner disk over the travel area inside a 10 minute session.
+// The object that the camera looks at glides over the travel area of `HoleX` and `HoleY`. The periods spread a
+// bright object, such as the inner disk, over that area inside a 10 minute session.
 struct Glide { float centre, travel, seconds; };
 inline constexpr Glide HoleX{1220, 360, 306}, HoleY{551, 340, 148};
 inline constexpr float TurnSeconds = 6;               // a glide slows and reverses over this time on each side of a turn
@@ -38,8 +29,12 @@ struct Flow { float turns, offset, weight, contrast; };
 // ---- The story: one 60 minute cycle of matter that the hole captures. Lengths are hole masses.
 // Places near the hole use the disk frame: x along the line of nodes, y along the disk axis, z in the
 // disk plane (z = x cross y). The gas and every prograde body turn round the axis.
+// The story follows the circuit of the camera: swarms of small bodies at the first visit to the hole, the gas cloud
+// at the second, a new star at the third, the torn star and the jet burst at the fourth. Two stars orbit from the
+// tear, across the seam of the hour, until the new star arrives.
 inline constexpr double CycleSeconds = 3600;
-inline constexpr double CloudStart = 14 * 60, DisruptionStart = 34 * 60, DisruptionSeconds = 110, ArrivalStart = 48 * 60;
+inline constexpr double ShowerStart[2] = {17 * 60 + 10, 20 * 60 + 20};
+inline constexpr double CloudStart = 30 * 60 + 10, ArrivalStart = 43 * 60 + 20, DisruptionStart = 53 * 60 + 40, DisruptionSeconds = 110;
 inline constexpr int MaxBodies = 1024, FixedBodies = 4, StarCount = 3;
 inline constexpr float BodyCap = 80;                  // largest peak light of one body, for a camera at StoryDistance
 inline constexpr float StoryDistance = 158.358931f;   // the camera distance for which the body lights are set
@@ -70,12 +65,14 @@ Story StoryAt(double seconds, const Settings& settings);
 Vec3 DiskPlace(float radius, float azimuth, float height);
 
 // ---- What the renderer draws.
-// A point light: unit direction in sky coordinates, squared Einstein angle of the hole for that light, linear RGB peak light.
+// A point light: unit direction in sky coordinates, squared Einstein angle of the hole for that light, linear RGB peak
+// light. A negative lens marks a free light that the hole does not bend.
 struct Point { Vec3 direction; float lens = 0; Vec3 light; float soft = 0; };
 inline constexpr float PointCap = 400;                // largest peak light of one point
 inline constexpr float BodyRange = 30;                // the point lens holds for a hovering camera outside this radius
+inline constexpr float BodyFar = 3000;                // from this radius each body is far under a pixel and too faint to show
 // The story bodies as point lights for a camera at `camera` (disk frame). Returns the number of points.
-// A camera that does not hover, or that is inside BodyRange, sees no bodies.
+// A camera that does not hover, that is inside BodyRange or that is beyond BodyFar sees no bodies.
 int PointsOf(const Story& story, const Vec3& camera, bool hovers, std::array<Point, MaxBodies>& points);
 // The hole as the camera sees the hole. Directions are in sky (ICRS) coordinates.
 struct HoleView
@@ -89,7 +86,13 @@ struct HoleView
   std::array<Spot, 4> spots;
   int spotCount = 0;
   float activity = 1, jet = 0, jetFront = 0;
+  float disk = 1;                // share of the disk light that draws as a disk; the rest is one point of light
 };
+// Far from the hole. The disk is under one pixel from about 5e4 hole masses: between DiskNear and DiskFar the disk
+// gives way to one point of light. The lens ring of a far star is under one pixel from HoleFar: beyond that
+// radius the frame holds no hole.
+inline constexpr float DiskNear = 1.5e4f, DiskFar = 6e4f;
+inline constexpr double HoleFar = 1.2e7;
 struct Frame
 {
   Vec3 right, up, forward;       // camera axes in sky (ICRS) coordinates; right = forward cross up
@@ -103,18 +106,21 @@ struct Frame
   float limit = 1;               // largest exposure for this frame
   float clockX = 0, clockY = 0;  // clock origin on the 1920 x 1080 layout
 };
+// A launch starts at a random time of the hour before LaunchEnd: not inside the last minutes at the hole and not
+// inside the black seam.
+inline constexpr double LaunchEnd = 3470;
 class Scene
 {
 public:
   Scene(std::uint32_t seed, const Settings& settings);
+  // The frame `seconds` after the launch.
   Frame At(double seconds) const;
-  // Where in the 60 minute story this launch begins.
-  double StoryStart() const { return m_storyStart; }
+  // The time of the hour at which this launch begins.
+  double Start() const { return m_start; }
 private:
   Settings m_settings;
-  double m_storyStart;
-  std::array<float, 4> m_phase;                       // glide start phases: hole x, hole y, clock x, clock y
-  float m_azimuth, m_elevationPhase, m_rollPhase;     // where on the tour round the hole this launch begins
+  double m_start;
+  std::array<float, 4> m_phase;                       // glide start phases: target x, target y, clock x, clock y
 };
 // Position on a glide after `seconds`: constant speed, there and back, with a smooth turn.
 float GlideAt(const Glide& glide, float phase, double seconds);

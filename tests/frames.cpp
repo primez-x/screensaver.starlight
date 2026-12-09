@@ -2,19 +2,24 @@
 //
 //   starlight_frames <data folder> spec <frame file> <output prefix> [frames]
 //       draws the frame of a frame file, `frames` times in a row (4 without a value).
-//   starlight_frames <data folder> scene <seed> <seconds> <width> <height> <output prefix> [frames] [step] [style] [ambient]
-//       draws the scene of a launch with `seed` at `seconds` and writes that frame as <prefix>.spec. With `frames`
-//       above 1 the program draws that many frames, `step` seconds apart, ends at `seconds`, and keeps the last frame.
-//       style 0 is Deep space, 1 is Quiet sky; ambient 0 turns the ambient effects off.
+//   starlight_frames <data folder> scene <seed> <hour> <width> <height> <output prefix> [frames] [step] [style] [ambient]
+//       draws the scene of a launch with `seed` at the time `hour` (seconds on the hour) and writes that frame as
+//       <prefix>.spec. With `frames` above 1 the program draws that many frames, `step` seconds apart, ends at
+//       `hour`, and keeps the last frame. style 0 is Deep space, 1 is Quiet sky; ambient 0 turns the ambient effects off.
+//   starlight_frames <data folder> clip <seed> <hour> <seconds> <rate> <width> <height> <output file> [speed] [style] [ambient]
+//       draws `seconds` of picture from the time `hour` on, `rate` frames per second, into one file of raw RGB
+//       frames (top row first) for a video encoder. `speed` above 1 runs the hour faster than the picture.
+//       The exposure runs from frame to frame, as in the add-on.
 //
 // Output: <prefix>.rgb (8-bit display image, top row first), <prefix>.light (32-bit float RGB scene light, top row
-// first) and <prefix>.txt (size, exposure and light meter value of each frame; for a scene, the story time at launch).
+// first) and <prefix>.txt (size, exposure and light meter value of each frame). A clip writes <output file>.txt.
 //
 // A frame file holds one record per line, a key and numbers:
 //   size W H / camera right(3) up(3) forward(3) / eye x y z / gains sky stars fade / exposure E (pinned)
 //   deep 0|1 / accent r g b / accent2 r g b / hole direction(3) x(3) y(3) normal(3) radius speed
 //   flow turns offset weight contrast (twice) / spot azimuth radius gain size (up to 4 lines)
-//   level activity jet jetFront / point direction(3) lens light(3) soft / clock hours minutes day month
+//   level activity jet jetFront disk / point direction(3) lens light(3) soft / clock hours minutes day month
+#include "Journey.h"
 #include "Renderer.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -71,7 +76,11 @@ Job ReadSpec(const std::string& path)
       Spot& spot = hole.spots[hole.spotCount++];
       in >> spot.azimuth >> spot.radius >> spot.gain >> spot.size;
     }
-    else if (key == "level") in >> hole.activity >> hole.jet >> hole.jetFront;
+    else if (key == "level")
+    {
+      in >> hole.activity >> hole.jet >> hole.jetFront;
+      if (!(in >> hole.disk)) in.clear(), hole.disk = 1;      // a file without the disk share holds the full disk
+    }
     else if (key == "point" && frame.pointCount < MaxBodies)
     {
       Point& point = frame.points[frame.pointCount++];
@@ -100,6 +109,16 @@ void WriteSpec(const std::string& path, const Job& job, float exposure)
   out << "\ngains " << frame.sky << ' ' << frame.stars << ' ' << frame.fade << "\nexposure " << exposure << "\ndeep " << job.settings.deep;
   out << "\naccent " << job.settings.accent[0] << ' ' << job.settings.accent[1] << ' ' << job.settings.accent[2];
   out << "\naccent2 " << job.settings.accent2[0] << ' ' << job.settings.accent2[1] << ' ' << job.settings.accent2[2] << '\n';
+  // Free lights show without a hole too.
+  if (hole.radius <= 0)
+    for (int i = 0; i < frame.pointCount; ++i)
+    {
+      out << "point";
+      vec(frame.points[i].direction);
+      out << ' ' << frame.points[i].lens;
+      vec(frame.points[i].light);
+      out << ' ' << frame.points[i].soft << '\n';
+    }
   if (hole.radius > 0)
   {
     out << "hole";
@@ -111,7 +130,7 @@ void WriteSpec(const std::string& path, const Job& job, float exposure)
     out << '\n';
     for (int i = 0; i < hole.spotCount; ++i)
       out << "spot " << hole.spots[i].azimuth << ' ' << hole.spots[i].radius << ' ' << hole.spots[i].gain << ' ' << hole.spots[i].size << '\n';
-    out << "level " << hole.activity << ' ' << hole.jet << ' ' << hole.jetFront << '\n';
+    out << "level " << hole.activity << ' ' << hole.jet << ' ' << hole.jetFront << ' ' << hole.disk << '\n';
     for (int i = 0; i < frame.pointCount; ++i)
     {
       out << "point";
@@ -161,31 +180,50 @@ int main(int argc, char** argv)
 {
   try
   {
-    Require(argc >= 5, "usage: starlight_frames <data folder> spec <frame file> <prefix> [frames] | scene <seed> <seconds> <width> <height> <prefix> [frames] [step] [style] [ambient]");
+    Require(argc >= 5, "usage: starlight_frames <data folder> spec <frame file> <prefix> [frames] | scene <seed> <hour> <width> <height> <prefix> "
+                       "[frames] [step] [style] [ambient] | clip <seed> <hour> <seconds> <rate> <width> <height> <file> [speed] [style] [ambient]");
     const std::string data = std::string(argv[1]) + "/", mode = argv[2];
     Job job;
     std::string prefix;
     int frames = 4;                     // the light meter value of a frame arrives two frames later
-    double seconds = 0, step = 1.0 / 60;
+    double hour = 0, step = 1.0 / 60, speed = 1;
     std::unique_ptr<Scene> scene;
+    const bool clip = mode == "clip";
+    const auto launch = [&](int style, int ambient)
+    {
+      if (argc > style) job.settings.deep = std::atoi(argv[style]) == 0;
+      if (argc > ambient) job.settings.ambient = std::atoi(argv[ambient]) != 0;
+      scene = std::make_unique<Scene>(static_cast<std::uint32_t>(std::strtoul(argv[3], nullptr, 10)), job.settings);
+    };
     if (mode == "spec")
     {
       job = ReadSpec(argv[3]);
       prefix = argv[4];
       if (argc > 5) frames = std::max(std::atoi(argv[5]), 1);
     }
+    else if (clip)
+    {
+      Require(argc >= 10, "clip needs <seed> <hour> <seconds> <rate> <width> <height> <file>");
+      hour = std::atof(argv[4]);
+      step = 1 / std::atof(argv[6]);
+      frames = std::max(static_cast<int>(std::atof(argv[5]) / step + 0.5), 1);
+      job.width = std::atoi(argv[7]), job.height = std::atoi(argv[8]);
+      prefix = argv[9];
+      if (argc > 10) speed = std::atof(argv[10]);
+      launch(11, 12);
+    }
     else
     {
-      Require(mode == "scene" && argc >= 8, "scene needs <seed> <seconds> <width> <height> <prefix>");
-      seconds = std::atof(argv[4]);
+      Require(mode == "scene" && argc >= 8, "scene needs <seed> <hour> <width> <height> <prefix>");
+      hour = std::atof(argv[4]);
       job.width = std::atoi(argv[5]), job.height = std::atoi(argv[6]);
       prefix = argv[7];
       if (argc > 8) frames = std::max(std::atoi(argv[8]), 1);
       if (argc > 9) step = std::atof(argv[9]);
-      if (argc > 10) job.settings.deep = std::atoi(argv[10]) == 0;
-      if (argc > 11) job.settings.ambient = std::atoi(argv[11]) != 0;
-      scene = std::make_unique<Scene>(static_cast<std::uint32_t>(std::strtoul(argv[3], nullptr, 10)), job.settings);
+      launch(10, 11);
     }
+    // Seconds after the launch at which the scene reaches the time `hour`.
+    const double seconds = scene ? std::fmod(hour - scene->Start() + 2 * HourSeconds, HourSeconds) : 0;
     Require(job.width > 0 && job.height > 0, "bad frame size");
     Context();
     unsigned screen = 0, texture = 0, reader = 0;
@@ -199,15 +237,24 @@ int main(int argc, char** argv)
     Require(renderer.Init(data), renderer.Error());
     std::ofstream log(prefix + ".txt");
     log << "renderer " << glGetString(GL_RENDERER) << "\nsize " << job.width << ' ' << job.height << '\n';
-    if (scene) log << "story " << scene->StoryStart() << '\n';
+    std::ofstream film;
+    if (clip) film.open(prefix, std::ios::binary);
     for (int n = 0; n < frames; ++n)
     {
-      if (scene) job.frame = scene->At(seconds - (frames - 1 - n) * step);
+      // A clip runs forward from `hour`; a scene ends at `hour`.
+      if (scene) job.frame = scene->At(clip ? seconds + n * step * speed : seconds - (frames - 1 - n) * step);
       glBindFramebuffer(GL_FRAMEBUFFER, screen);
       Require(renderer.Draw(job.frame, job.settings, job.clock, static_cast<float>(step), 0, 0, job.width, job.height), renderer.Error());
-      log << "frame " << n << " exposure " << renderer.Exposure() << " meter " << renderer.Mean() << '\n';
+      if (!clip || n % 30 == 0) log << "frame " << n << " exposure " << renderer.Exposure() << " meter " << renderer.Mean() << '\n';
+      if (clip)
+      {
+        glBindFramebuffer(GL_FRAMEBUFFER, screen);
+        const std::vector<unsigned char> image = Pixels<unsigned char>(job.width, job.height, GL_UNSIGNED_BYTE);
+        film.write(reinterpret_cast<const char*>(image.data()), image.size());
+      }
     }
     Require(glGetError() == GL_NO_ERROR, "GL error while drawing");
+    if (clip) return 0;
     if (scene) WriteSpec(prefix + ".spec", job, renderer.Exposure());
     glBindFramebuffer(GL_FRAMEBUFFER, screen);
     Save(prefix + ".rgb", Pixels<unsigned char>(job.width, job.height, GL_UNSIGNED_BYTE));

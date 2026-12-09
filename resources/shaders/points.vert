@@ -1,6 +1,6 @@
 #version 300 es
-// A point light near the hole, bent as by a point lens, or a free light when no hole is near.
-layout(location = 0) in vec4 aSource;  // unit direction (sky coordinates), squared Einstein angle of the lens for that light
+// A point light near the hole, bent as by a point lens, or a free light that no hole bends.
+layout(location = 0) in vec4 aSource;  // unit direction (sky coordinates), squared Einstein angle of the lens for that light; negative: a free light
 layout(location = 1) in vec3 aLight;   // linear RGB peak light
 layout(location = 2) in float aSoft;   // extra blur radius in 1080p pixels
 // STARLIGHT_POINT
@@ -8,7 +8,7 @@ void main()
 {
   vec3 d = aSource.xyz;
   float gain = 1.0;
-  if (uPass.w > 0.5)
+  if (uPass.w > 0.5 && aSource.w >= 0.0)
   {
     float c = clamp(dot(aSource.xyz, uHole), -1.0, 1.0);
     vec3 e = normalize(aSource.xyz - c * uHole);

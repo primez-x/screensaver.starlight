@@ -1,5 +1,6 @@
 #include "Scene.h"
 #include "Baked.h"
+#include "Journey.h"
 #include <algorithm>
 #include <random>
 namespace starlight
@@ -7,13 +8,7 @@ namespace starlight
 namespace
 {
 constexpr float Pi = 3.14159265358979f;
-Vec3 FromSky(float raDegrees, float decDegrees)
-{
-  const float ra = raDegrees * Pi / 180, dec = decDegrees * Pi / 180;
-  return {std::cos(dec) * std::cos(ra), std::cos(dec) * std::sin(ra), std::sin(dec)};
-}
 Vec3 Turn(const Vec3& from, const Vec3& toward, float angle) { return from * std::cos(angle) + toward * std::sin(angle); }
-float Length(const Vec3& v) { return std::sqrt(Dot(v, v)); }
 float Smooth(float low, float high, float value)
 {
   const float t = std::clamp((value - low) / (high - low), 0.0f, 1.0f);
@@ -28,12 +23,30 @@ float Hash(int n, int salt)
 // The disk frame: `Nodes` and `Near` span the disk plane, `Normal` is the disk axis.
 const Vec3 Nodes{1, 0, 0}, Normal{0, 1, 0}, Near{0, 0, 1};
 Vec3 InDisk(float radius, float azimuth) { return DiskPlace(radius, azimuth, 0); }
-// The disk frame in the sky: the disk stands tilted against the band of the Milky Way.
-const Vec3 GalaxyCentre = FromSky(266.4f, -28.9f);
-const Vec3 DiskNormal = Unit(FromSky(192.86f, 27.13f) + GalaxyCentre * 0.9f + FromSky(120, 40) * 0.2f);
-const Vec3 DiskNode = Unit(Cross(DiskNormal, GalaxyCentre));
-const Vec3 DiskSide = Cross(DiskNode, DiskNormal);
-Vec3 ToSky(const Vec3& place) { return DiskNode * place.x + DiskNormal * place.y + DiskSide * place.z; }
+// The disk frame in the sky: the frame of the hole on the camera path.
+struct DiskFrame { Vec3 node, normal, side; };
+const DiskFrame& Disk()
+{
+  static const DiskFrame frame = []
+  {
+    int index = 0;
+    while (StopAt(index).object != Object::Hole) ++index;
+    const Stop& hole = StopAt(index);
+    return DiskFrame{Narrow(hole.node), Narrow(hole.axis), Narrow(Cross(hole.node, hole.axis))};
+  }();
+  return frame;
+}
+Vec3 ToSky(const Vec3& place) { return Disk().node * place.x + Disk().normal * place.y + Disk().side * place.z; }
+// The light of the whole disk as one point, for a far camera: peak light times the square of the radius, by the sine
+// of the view angle over the disk plane. Measured from the disk pass between 1000 and 4000 hole masses.
+float FarDisk(float sine)
+{
+  constexpr float Sine[] = {0, 0.14f, 0.5f, 1}, Light[] = {1.5e8f, 2.67e8f, 4.95e8f, 5.4e8f};
+  int k = 0;
+  while (k < 2 && sine > Sine[k + 1]) ++k;
+  const float t = std::clamp((sine - Sine[k]) / (Sine[k + 1] - Sine[k]), 0.0f, 1.0f);
+  return (Light[k] + (Light[k + 1] - Light[k]) * t) / (0.5f * Pi);      // the core of a point holds pi / 2 pixels of the peak light
+}
 
 // Position on a Kepler ellipse; `turn` counts revolutions.
 Vec3 OnOrbit(const Ellipse& orbit, double turn)
@@ -72,13 +85,6 @@ const Vec3 Ice{0.8f, 0.9f, 1.0f};
 // Points per line of matter. The points stand close enough that a camera at twice BodyRange sees one ribbon.
 constexpr int Debris = 750, Trail = 125;
 
-// The tour: the camera goes round the hole at one distance, with the gas, and rises and sinks over the disk.
-constexpr float TourRadius = StoryDistance;
-constexpr float TourSeconds = 1897;                                  // the period of a free orbit at that distance
-constexpr float ElevationMid = 0.42f, ElevationSwing = 0.77f, ElevationSeconds = 1140;   // 24 degrees, 44 up and down
-constexpr float RollMid = 0.2f, RollSwing = 0.25f, RollSeconds = 700;
-// An angle that turns once per `period`.
-float Phase(double seconds, float period) { return static_cast<float>(std::fmod(seconds, static_cast<double>(period)) * (2 * Pi / period)); }
 }
 
 Vec3 DiskPlace(float radius, float azimuth, float height)
@@ -93,7 +99,7 @@ Capture CaptureAt(int event)
   if (k < SingleCaptures)
     capture.start = 150 + k * (CycleSeconds / SingleCaptures);
   else
-    capture.start = ((k - SingleCaptures) / ShowerSize ? 42 * 60 : 9.5 * 60) + ((k - SingleCaptures) % ShowerSize) * 1.7;
+    capture.start = ShowerStart[(k - SingleCaptures) / ShowerSize] + ((k - SingleCaptures) % ShowerSize) * 1.7;
   capture.seconds = 26 + 6 * Hash(k, 1);
   capture.azimuth = 2 * Pi * (k < SingleCaptures ? Hash(k, 2) : Hash((k - SingleCaptures) / ShowerSize, 7) + 0.03f * Hash(k, 2));
   capture.tilt = (Hash(k < SingleCaptures ? k : 50 + (k - SingleCaptures) / ShowerSize, 3) - 0.5f) * 1.2f;
@@ -126,7 +132,7 @@ Story StoryAt(double seconds, const Settings& settings)
 
   // ---- The third star is torn apart, feeds the disk, and a new star arrives later in the cycle.
   // One clock for the whole sequence, so no frame falls between two stages.
-  const float torn = since(DisruptionStart), arriving = torn - static_cast<float>(ArrivalStart - DisruptionStart);
+  const float torn = since(DisruptionStart), arriving = torn - static_cast<float>(std::fmod(ArrivalStart - DisruptionStart + CycleSeconds, CycleSeconds));
   const Vec3 tornFrom = StarAt(2, DisruptionStart);
   const Vec3 tornAxis = Unit(Cross(tornFrom, StarAt(2, DisruptionStart + 1) - tornFrom));
   const Vec3 starColour = story.bodies[2].light * (1 / Stars[2].peak);
@@ -225,8 +231,8 @@ Story StoryAt(double seconds, const Settings& settings)
 int PointsOf(const Story& story, const Vec3& camera, bool hovers, std::array<Point, MaxBodies>& points)
 {
   const float distance = Length(camera);
-  // The bodies fade out as the camera comes near the body range.
-  const float shown = hovers ? Smooth(BodyRange, BodyRange + 6, distance) : 0;
+  // The bodies fade out as the camera comes near the body range, and far out where each body is under a pixel.
+  const float shown = hovers ? Smooth(BodyRange, BodyRange + 6, distance) * (1 - Smooth(BodyFar * 2 / 3, BodyFar, distance)) : 0;
   if (shown <= 0) return 0;
   const float cameraHeight = Dot(camera, Normal);
   for (int i = 0; i < story.count; ++i)
@@ -283,44 +289,50 @@ Scene::Scene(std::uint32_t seed, const Settings& settings) : m_settings(settings
   std::mt19937 rng(seed);
   std::uniform_real_distribution<float> unit(0, 1);
   for (float& phase : m_phase) phase = unit(rng) * 2;
-  m_storyStart = unit(rng) * CycleSeconds;
-  m_azimuth = unit(rng) * 2 * Pi;
-  m_elevationPhase = unit(rng) * 2 * Pi;
-  m_rollPhase = unit(rng) * 2 * Pi;
+  m_start = unit(rng) * LaunchEnd;
 }
 
 Frame Scene::At(double seconds) const
 {
   Frame frame{};
-  // The camera on the tour, in the disk frame.
-  const float azimuth = m_azimuth - Phase(seconds, TourSeconds);
-  const float elevation = ElevationMid + ElevationSwing * std::sin(Phase(seconds, ElevationSeconds) + m_elevationPhase);
-  const float roll = RollMid + RollSwing * std::sin(Phase(seconds, RollSeconds) + m_rollPhase);
-  const Vec3 place = DiskPlace(TourRadius * std::cos(elevation), azimuth, TourRadius * std::sin(elevation));
-  HoleView& hole = frame.hole;
-  hole.radius = Length(place);
-  hole.speed = std::sqrt(2 / hole.radius);
-  hole.direction = ToSky(place) * (-1 / static_cast<float>(hole.radius));
-  hole.x = DiskNode, hole.y = DiskSide, hole.normal = DiskNormal;
-  // The camera looks at the hole with the disk axis up, rolled. One more turn brings the hole to the glide place:
+  const double hour = m_start + seconds;
+  const Pose pose = PoseAt(hour);
+  frame.eye = Narrow(pose.eye);
+  frame.fade = static_cast<float>(std::fmin(seconds / 2.5, 1.0) * pose.fade);
+  // The camera path puts the look target on the view axis. One more turn brings the target to the glide place:
   // the smallest turn that takes the screen direction of that place onto the view axis.
-  const Vec3 level = Unit(Cross(hole.direction, DiskNormal)), upright = Cross(level, hole.direction);
-  const Vec3 right = Turn(level, upright, roll), up = Turn(upright, level * -1, roll);
+  const Vec3 right = Narrow(pose.right), up = Narrow(pose.up), ahead = Narrow(pose.forward);
   const Vec3 toward = Unit(Vec3{(GlideAt(HoleX, m_phase[0], seconds) - (ScreenWidth - 1) / 2) / baked::Focal,
                                 ((ScreenHeight - 1) / 2 - GlideAt(HoleY, m_phase[1], seconds)) / baked::Focal, 1});
   const Vec3 axis{toward.y, -toward.x, 0};
   const auto turned = [&](const Vec3& a)
   {
     const Vec3 once = Cross(axis, a), b = a + once + Cross(axis, once) * (1 / (1 + toward.z));
-    return right * b.x + up * b.y + hole.direction * b.z;
+    return right * b.x + up * b.y + ahead * b.z;
   };
   frame.right = turned({1, 0, 0}), frame.up = turned({0, 1, 0}), frame.forward = turned({0, 0, 1});
   frame.clockX = GlideAt(ClockX, m_phase[2], seconds);
   frame.clockY = GlideAt(ClockY, m_phase[3], seconds);
+  // High over the plane of the galaxy the camera leaves the layer of the stars: the sky map and the stars fade.
+  int galaxy = 0;
+  while (StopAt(galaxy).object != Object::Galaxy) ++galaxy;
+  const float layer = 1 - Smooth(400, 2000, static_cast<float>(std::fabs(Dot(pose.eye, StopAt(galaxy).axis))));
+  frame.sky = (m_settings.deep ? 1.0f : 0.35f) * layer;
+  frame.stars = layer;
+  if (StopAt(pose.stop).object != Object::Hole || pose.range >= HoleFar) return frame;
+
+  // ---- The hole. On a flight the lens treats the camera as a camera that hovers.
+  HoleView& hole = frame.hole;
+  hole.radius = pose.range;
+  hole.speed = std::sqrt(2 / hole.radius);
+  hole.direction = Narrow(pose.away) * -1;
+  hole.x = Disk().node, hole.y = Disk().side, hole.normal = Disk().normal;
+  const float radius = static_cast<float>(pose.range);
+  hole.disk = 1 - Smooth(std::log(DiskNear), std::log(DiskFar), std::log(radius));
   // Two flow phases wind the gas by Kepler shear, then fade out and start again at a new azimuth.
   for (int k = 0; k < 2; ++k)
   {
-    const double at = m_settings.ambient ? seconds / FlowSeconds + 0.5 * k : 0.5 + 0.5 * k;
+    const double at = m_settings.ambient ? hour / FlowSeconds + 0.5 * k : 0.5 + 0.5 * k;
     const double cycle = std::floor(at);
     const float s = static_cast<float>(at - cycle);
     hole.flow[k].turns = (s - 0.5f) * FlowSeconds * DiskRate / (2 * Pi);
@@ -330,16 +342,26 @@ Frame Scene::At(double seconds) const
   }
   const float w0 = hole.flow[0].weight, w1 = hole.flow[1].weight;
   hole.flow[0].contrast = hole.flow[1].contrast = 1 / std::sqrt(w0 * w0 + w1 * w1);
-  frame.fade = static_cast<float>(std::fmin(seconds / 2.5, 1.0));
-  frame.sky = m_settings.deep ? 1.0f : 0.35f;
-
-  const Story story = StoryAt(m_storyStart + seconds, m_settings);
-  hole.spots = story.spots;
-  hole.spotCount = story.spotCount;
-  hole.activity = story.activity;
-  hole.jet = story.jet;
-  hole.jetFront = story.jetFront;
-  frame.pointCount = PointsOf(story, place, true, frame.points);
+  if (hole.disk > 0)
+  {
+    const Story story = StoryAt(hour, m_settings);
+    hole.spots = story.spots;
+    hole.spotCount = story.spotCount;
+    hole.activity = story.activity;
+    hole.jet = story.jet;
+    hole.jetFront = story.jetFront;
+    const Vec3 away = Narrow(pose.away);
+    frame.pointCount = PointsOf(story, Vec3{Dot(away, Disk().node), Dot(away, Disk().normal), Dot(away, Disk().side)} * radius, true, frame.points);
+  }
+  if (hole.disk < 1)
+  {
+    // Far away the disk is one point of light in the colour of the disk.
+    const float light = FarDisk(std::fabs(Dot(hole.direction, hole.normal))) * hole.activity * (1 - hole.disk) / (radius * radius);
+    Point& point = frame.points[frame.pointCount++];
+    point.direction = hole.direction;
+    point.lens = -1;
+    point.light = Vec3{m_settings.accent[0], m_settings.accent[1], m_settings.accent[2]} * std::min(light, PointCap);
+  }
   return frame;
 }
 }

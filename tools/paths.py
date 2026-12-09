@@ -162,6 +162,7 @@ def orbit_table(state, rows=1024, cols=1024, span=3.05 * PI, sub=2, reach=40.0):
                 nu, nv = rk4(u, v, h)
                 live = flying == 0
                 u, v = np.where(live, nu, u), np.where(live, nv, v)
-                flying = np.where(live & (v > 0) & ~(u < 1 / 3), 1, np.where(live & (u <= 0), 2, flying))
+                # Inward inside the photon sphere, or a value that is no number: no way out.
+                flying = np.where(live & (~np.isfinite(u) | ~np.isfinite(v) | ((v > 0) & ~(u < 1 / 3))), 1, np.where(live & (u <= 0), 2, flying))
             table[:, col] = np.where(flying == 1, 2.0, np.where(flying == 2, 0.0, np.minimum(u, 1.5)))
     return table, shadow, widest, span

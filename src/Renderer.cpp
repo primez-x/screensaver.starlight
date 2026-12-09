@@ -358,7 +358,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     glUniform4f(At(m_beam, "uBurst"), hole.jet, hole.jetFront, half, frame.fade);
     Quad();
   };
-  const bool jet = lens && hole.jet > 0.004f;
+  const bool disk = lens && hole.disk > 0, jet = disk && hole.jet > 0.004f;
   glEnableVertexAttribArray(0);
 
   // 1. The far sky, bent round the hole. The shadow stays clear black.
@@ -388,12 +388,12 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   lights(m_field, frame.fade * frame.stars, settings.deep ? baked::Stars : baked::Stars / 4);
   glDisableVertexAttribArray(1);
 
-  if (lens)
+  if (disk)
   {
     // 3. The far half of the jet burst, behind the disk.
     if (jet) beam(-1);
 
-    // 4. The disk over the sky and the stars.
+    // 4. The disk over the sky and the stars. Far away the disk gives way to one point of light.
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     looking(m_disk);
     vec3(m_disk, "uDiskX", hole.x);
@@ -414,31 +414,34 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     glUniform1i(At(m_disk, "uSpots"), spotCount);
     glUniform4f(At(m_disk, "uDisk"), baked::DiskInner, baked::DiskOuter, baked::NoiseGain, DiskScale);
     glUniform3fv(At(m_disk, "uTint"), 1, settings.accent.data());
-    glUniform2f(At(m_disk, "uLevel"), hole.activity, frame.fade);
+    glUniform2f(At(m_disk, "uLevel"), hole.activity, frame.fade * hole.disk);
     Bind(At(m_disk, "uOrbit"), 0, GL_TEXTURE_2D, m_orbit);
     Bind(At(m_disk, "uNoise"), 1, GL_TEXTURE_2D, m_noise);
     Quad();
 
-    // 5. The near half of the jet burst, then the story bodies.
+    // 5. The near half of the jet burst.
     glBlendFunc(GL_ONE, GL_ONE);
     if (jet) beam(1);
-    if (frame.pointCount > 0)
-    {
-      glUseProgram(m_points);
-      glBindBuffer(GL_ARRAY_BUFFER, m_bodyBuffer);
-      glBufferSubData(GL_ARRAY_BUFFER, 0, frame.pointCount * sizeof(Point), frame.points.data());
-      glEnableVertexAttribArray(1);
-      glEnableVertexAttribArray(2);
-      glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(Point), nullptr);
-      glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Point), reinterpret_cast<void*>(offsetof(Point, light)));
-      glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, sizeof(Point), reinterpret_cast<void*>(offsetof(Point, soft)));
-      lights(m_points, frame.fade, frame.pointCount);
-      glDisableVertexAttribArray(1);
-      glDisableVertexAttribArray(2);
-    }
   }
 
-  // 6. Glow: blurred copies of the scene at four sizes, read from the smaller levels of the scene.
+  // 6. Point lights: the story bodies, bent by the hole, and free lights.
+  if (frame.pointCount > 0)
+  {
+    glBlendFunc(GL_ONE, GL_ONE);
+    glUseProgram(m_points);
+    glBindBuffer(GL_ARRAY_BUFFER, m_bodyBuffer);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, frame.pointCount * sizeof(Point), frame.points.data());
+    glEnableVertexAttribArray(1);
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(Point), nullptr);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Point), reinterpret_cast<void*>(offsetof(Point, light)));
+    glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, sizeof(Point), reinterpret_cast<void*>(offsetof(Point, soft)));
+    lights(m_points, frame.fade, frame.pointCount);
+    glDisableVertexAttribArray(1);
+    glDisableVertexAttribArray(2);
+  }
+
+  // 7. Glow: blurred copies of the scene at four sizes, read from the smaller levels of the scene.
   glDisable(GL_BLEND);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, m_scene.texture);
@@ -461,7 +464,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     Quad();
   }
 
-  // 7. The light meter: the mean display light of this frame, for the exposure two frames from now.
+  // 8. The light meter: the mean display light of this frame, for the exposure two frames from now.
   glUseProgram(m_tone);
   Bind(At(m_tone, "uScene"), 0, GL_TEXTURE_2D, m_scene.texture);
   const char* const glowNames[4] = {"uGlow0", "uGlow1", "uGlow2", "uGlow3"};
@@ -481,7 +484,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
   glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
 
-  // 8. Glow, exposure and display curve, scaled to the screen.
+  // 9. Glow, exposure and display curve, scaled to the screen.
   glBindFramebuffer(GL_FRAMEBUFFER, m_screen);
   glViewport(x, y, width, height);
   glUseProgram(m_tone);
@@ -489,7 +492,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   glUniform3f(At(m_tone, "uTone"), m_exposure, 0, 0);
   Quad();
 
-  // 9. Clock and date.
+  // 10. Clock and date.
   glEnable(GL_BLEND);
   if (!clock.hours.empty())
   {

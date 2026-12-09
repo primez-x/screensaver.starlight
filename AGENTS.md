@@ -4,20 +4,26 @@ A Kodi binary screensaver (C++17, OpenGL ES 3) for the CoreELEC 32-bit ARM boxes
 
 ## Source
 
-- `src/Scene.h`, `src/Scene.cpp`: the scene as a pure function of time. Camera tour round the hole, hole and clock glides, disk flow phases, the 60 minute story (orbiting stars, captured small bodies, gas cloud, torn star, jet burst), story bodies as point lights, and the exposure rule. No Kodi or GL calls.
+- `src/Journey.h`, `src/Journey.cpp`: the camera path of the hour. Stops at objects (ringed planet, nebula, hole four times, star cluster, galaxy view, red supergiant) with keys in the frame of each object, and straight flights between the stops. Places are parsecs, in doubles. No Kodi or GL calls.
+- `src/Scene.h`, `src/Scene.cpp`: the scene as a pure function of time. What the camera of the journey sees: view axes with the glide of the look target, the hole view, disk flow phases, the 60 minute story (orbiting stars, captured small bodies, gas cloud, torn star, jet burst), story bodies as point lights, the far disk as one point of light, the clock glide and the exposure rule. No Kodi or GL calls.
+- `src/Vector.h`: vectors in 32-bit floats for the renderer and in doubles for the camera path.
 - `src/Paths.h`, `src/Paths.cpp`: light paths round the hole for a camera at any radius, hovering or falling: tables for the sky bend, the star images and the disk crossings. `tools/paths.py` is the reference.
 - `src/Renderer.cpp`: GLES 3 draw passes. Sky, stars, disk, jet and story bodies draw as linear light into a 16-bit float target of at most 1080 lines. Glow, exposure and display curve follow in one pass to the screen. The clock draws at screen resolution.
 - `src/Starlight.cpp`: Kodi instance, settings, the empty window under the screensaver dialog, GL state restore.
 - `resources/shaders/`: GLSL ES 3.00 sources. CMake embeds the shaders that `CMakeLists.txt` lists; the package does not ship them. `common.glsl`, `lens.glsl` and `point.glsl` hold shared code: a line `// STARLIGHT_<NAME>` in a shader takes the file of that name. `planet.frag`, `nebula.frag`, `nebula_baked.frag`, `dust.frag`, `sun.frag`, `galaxy.frag` and `copy.frag` are look references for later stops of the flight; the build does not embed them yet.
 - `tools/bake.py`: offline data bake (NumPy, Pillow, OpenEXR). Writes `resources/data/*.bin` and `src/Baked.h`. Commit both. Inputs and sources: the docstring and `resources/data/CREDITS.txt`.
-- `tests/scene_test.cpp`, `tests/paths_test.cpp`: host checks for the scene and the light paths. The failure list sits at the top of each file. `tools/golden_paths.py` writes `tests/paths_golden.h` from `tools/paths.py`.
+- `tests/scene_test.cpp`, `tests/journey_test.cpp`, `tests/paths_test.cpp`: host checks for the scene, the camera path and the light paths. The failure list sits at the top of each file. `tools/golden_paths.py` writes `tests/paths_golden.h` from `tools/paths.py`.
 - `tests/run.py`: manifest and data checks, then the host build and `ctest`.
-- `tests/frames.cpp`: the host program `starlight_frames`. The program draws a frame file, or the scene of a launch at one time, with the renderer of the add-on, and writes the display image and the scene light.
+- `tests/frames.cpp`: the host program `starlight_frames`. The program draws a frame file, the scene of a launch at one time of the hour, or a clip of raw frames, with the renderer of the add-on.
 
 ## Rules
 
 - Keep the physics real. Light paths come from `src/Paths.cpp` (Schwarzschild, in the frame of free fall from rest at infinity). Do not add an effect that cannot exist near a black hole.
-- OLED care: true black background, every lit element moves, no two glides share a rhythm, the hole spreads over the travel area inside 10 minutes, each glide turns smoothly, each launch starts at a random place. The camera exposes for a mean light that the scene sets. Add a check to `tests/scene_test.cpp` before a change to motion, story or exposure code.
+- OLED care: true black background, every lit element moves, no two glides share a rhythm, the look target spreads over the travel area inside 10 minutes, each glide turns smoothly, each launch starts at a random time of the hour. The camera exposes for a mean light that the scene sets. Add a check to `tests/scene_test.cpp` or `tests/journey_test.cpp` before a change to motion, story or exposure code.
+- The camera path: the first two keys of a stop face the stop before, and the last two keys face the stop after (`Auto`). A flight then runs on the line through both objects. Keep the ranges on the log scale of the keys; a place in parsecs has 1e-5 parsecs per 50 hole masses.
+- On a flight the lens treats the camera as a camera that hovers: no aberration from the flight speed.
+- Far from the hole: the disk gives way to one point of light between `DiskNear` and `DiskFar`, the story bodies end at `BodyFar`, and the frame holds no hole beyond `HoleFar`.
+- Story events play while the camera is at the hole: `ShowerStart`, `CloudStart`, `ArrivalStart` and `DisruptionStart` follow the time marks of the four visits.
 - The scene must never give a camera that cannot exist (a hover at or inside the horizon, the speed of light): `Paths` throws for such a camera. `Starlight.cpp` catches the exception, logs the cause once and stops the draw.
 - The camera stays out of the disk between 6 and 32 hole masses.
 - Story bodies show only to a camera that hovers outside `BodyRange`: the point lens of the body shader fails closer in.
@@ -33,7 +39,7 @@ A Kodi binary screensaver (C++17, OpenGL ES 3) for the CoreELEC 32-bit ARM boxes
 ## Build and verify
 
 - Host checks: `python3 tests/run.py`.
-- Host frames: configure with `-DSTARLIGHT_BUILD_ADDON=OFF -DSTARLIGHT_BUILD_FRAMES=ON` (needs the EGL and GLES 3 development files), then run `starlight_frames <data folder> scene <seed> <seconds> <width> <height> <prefix>`. The header of `tests/frames.cpp` describes the frame file form and the output.
+- Host frames: configure with `-DSTARLIGHT_BUILD_ADDON=OFF -DSTARLIGHT_BUILD_FRAMES=ON` (needs the EGL and GLES 3 development files), then run `starlight_frames <data folder> scene <seed> <hour> <width> <height> <prefix>` for one frame or `starlight_frames <data folder> clip <seed> <hour> <seconds> <rate> <width> <height> <file>` for raw video frames. The header of `tests/frames.cpp` describes the frame file form and the output.
 - CoreELEC build: `tools/stage_armv7.sh <armv7 worktree>` (toolchain file `cmake/coreelec-arm.cmake`). Commit and push `armv7` after `main`.
 - Development build: add `-DSTARLIGHT_DEV=ON`. The build logs missed frames, exposure and mean light per 600 frames and reads `/tmp/starlight-dev.txt` (`<seed> <start seconds> <time scale> <target scale>`). A time scale of 0 holds the scene at the start time.
 - On a box: `System.FPS` must stay at 60 with a 1080p GUI. Check missed frames, Kodi memory across several starts and stops, and the return to the previous window on input.
