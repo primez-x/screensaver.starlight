@@ -5,6 +5,10 @@
 //  - a lit element stops moving, or two glides share a rhythm, so the layout repeats;
 //  - the look target stays near one place for a large part of a 10 minute session, so a bright object loads the same pixels.
 //    The fall at the end of the hour holds the view on the path; the journey checks limit that time to the fall;
+//  - a bright sight that is as large as the travel area of the look target keeps one place of the screen lit: the
+//    disc of the red supergiant, the inner disk of the hole or the globe of the planet covers that place for a large
+//    part of a 10 minute session (measured in rendered frames: 14% to 22% wear with a slow drift over a small area,
+//    7% to 8% with the roam);
 //  - a glide reverses in one frame, so the object or the clock bounces like a ball off a wall;
 //  - every launch starts at the same place;
 //  - the look target or the clock leaves the screen;
@@ -167,6 +171,51 @@ int main()
       ++cells[row * 6 + column];
     }
     Check(*std::max_element(cells, cells + 36) <= samples * 0.11, "the look target dwells near one place in a 10 minute session");
+  }
+  // Cover: no place of the screen lies inside the bright disc of a close sight for more than 135 s of any 10 minutes
+  // of the hour. Places are the middles of cells of 40 pixels. The roam gives 97 to 115 s; the slow drift over the
+  // right part of the screen gave 220 to 283 s. Frames of the fall do not count: the view holds the path there.
+  for (std::uint32_t seed = 1; seed <= 24; ++seed)
+  {
+    const Scene scene(seed, deep);
+    constexpr int columns = 48, rows = 27;
+    static float minutes[60][columns * rows];
+    std::fill(&minutes[0][0], &minutes[0][0] + 60 * columns * rows, 0.0f);
+    for (int second = 0; second < static_cast<int>(HourSeconds); ++second)
+    {
+      const Frame frame = scene.At(second);
+      if (frame.fade == 0 || PoseAt(scene.Start() + second).steady > 0) continue;
+      // Direction and radius in pixels of each bright disc: the star, the inner disk of the hole, the planet.
+      std::pair<Vec3, float> discs[3];
+      int count = 0;
+      if (frame.star.disc > 0) discs[count++] = {Unit(frame.star.centre), baked::Focal / Length(frame.star.centre)};
+      if (frame.hole.radius > 0 && frame.hole.disk > 0) discs[count++] = {frame.hole.direction, baked::Focal * 10 / static_cast<float>(frame.hole.radius)};
+      for (int i = 0; i < frame.planet.count; ++i)
+        if (!frame.planet.globes[i].moon)
+          discs[count++] = {Unit(frame.planet.globes[i].centre), baked::Focal * frame.planet.globes[i].scale / Length(frame.planet.globes[i].centre)};
+      float* cells = minutes[static_cast<int>(std::fmod(scene.Start() + second, HourSeconds)) / 60];
+      for (int n = 0; n < count; ++n)
+      {
+        const float radius = discs[n].second;
+        if (radius < 20 || Dot(discs[n].first, frame.forward) <= 0) continue;
+        const Pixel centre = OnScreen(frame, discs[n].first);
+        for (int row = 0; row < rows; ++row)
+          for (int column = 0; column < columns; ++column)
+          {
+            const float dx = column * 40 + 20 - centre.x, dy = row * 40 + 20 - centre.y;
+            if (dx * dx + dy * dy < radius * radius) cells[row * columns + column] += 1;
+          }
+      }
+    }
+    float worst = 0;
+    for (int start = 0; start < 60; ++start)
+      for (int cell = 0; cell < columns * rows; ++cell)
+      {
+        float seconds = 0;
+        for (int k = 0; k < 10; ++k) seconds += minutes[(start + k) % 60][cell];
+        worst = std::max(worst, seconds);
+      }
+    Check(worst <= 135, "a bright sight covers one place of the screen for a large part of a 10 minute session");
   }
   // Turns: a glide changes speed by at most 2% of the top speed from one frame to the next.
   {

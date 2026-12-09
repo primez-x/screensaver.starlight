@@ -10,10 +10,12 @@ namespace starlight
 // The 1920 x 1080 layout that all screen positions use.
 inline constexpr float ScreenWidth = 1920, ScreenHeight = 1080;
 // Glide ranges (centre, half travel in pixels, seconds for one pass). Each axis has an own period.
-// The object that the camera looks at glides over the travel area of `HoleX` and `HoleY`. The periods spread a
-// bright object, such as the inner disk, over that area inside a 10 minute session.
+// The sight that the camera looks at roams over most of the screen: the travel area of `HoleX` and `HoleY`, with
+// passes of about one minute. A bright sight can be as large as a third of the screen. With a slow drift over a
+// smaller area such a sight kept the same pixels lit: 14% to 22% wear of the most loaded pixel in 10 minutes,
+// against 7% to 8% with the roam. On the left the sight passes under the clock.
 struct Glide { float centre, travel, seconds; };
-inline constexpr Glide HoleX{1220, 360, 306}, HoleY{551, 340, 148};
+inline constexpr Glide HoleX{960, 700, 61}, HoleY{540, 380, 43};
 inline constexpr float TurnSeconds = 6;               // a glide slows and reverses over this time on each side of a turn
 inline constexpr Glide ClockX{160, 75, 396}, ClockY{470, 390, 522};
 inline constexpr float FlowSeconds = 24;              // length of one disk flow phase
