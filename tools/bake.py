@@ -50,6 +50,12 @@ NEBULA_STAR = (0.05, -0.02, 0.06)      # place of the star group in nebula radii
 NEBULA_SEED = 0.0                      # offset into the cloud noise
 COLUMN_MAX = 1.0                       # gas column of column texel 255, on a square-root scale
 SUPERGIANT = (88.7929, 7.4071)         # ICRS place on the sky of the red supergiant that the flight visits (Betelgeuse)
+# The star cluster that the flight visits, the Pleiades: place on the sky, distance in parsecs, the window on the sky in
+# degrees and the parallax range in milliarcseconds that select the members of the catalogue.
+CLUSTER = dict(ra=56.75, dec=24.12, distance=135.0, window=2.0, parallax=(5.5, 11.5))
+CLUSTER_DEPTH = 1.3                    # scatter of the members along the line of sight in parsecs: the size of the cluster
+CLUSTER_MODEL = 260                    # model members: the faint stars of the cluster that the catalogue does not hold
+CLUSTER_BRIGHT = 12                    # brightest members in Baked.h: these light the dust and show a glare
 FAR_STAR = 1500.0                      # parsecs: the place of a star without a usable distance
 MONTHS = ("JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY",
           "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER")
@@ -86,11 +92,28 @@ def blackbody(temperature):
     return (rgb / rgb.max(-1, keepdims=True)).astype(np.float32)
 
 
-def stars(path):
-    """Hipparcos stars at their measured places, brightest first: (x, y, z in parsecs, peak light at 10 parsecs, r, g, b).
+def colour_of(bv):
+    """Linear RGB colour of a star by the B-V colour index (Ballesteros 2012)."""
+    bv = np.clip(bv, -.4, 2.0)
+    return blackbody(4600 * (1 / (.92 * bv + 1.7) + 1 / (.92 * bv + .62)))
 
-    The axes are ICRS with the Sun at the origin. A parallax under 1.2 mas or with an error over 40 % gives
-    no usable distance: such a star stays ``FAR_STAR`` parsecs away, where the camera never travels.
+
+def stars(path):
+    """The stars of the flight: (x, y, z in parsecs, peak light at 10 parsecs, r, g, b), and the star cluster.
+
+    Hipparcos stars stand at their measured places. The axes are ICRS with the Sun at the origin. A parallax under
+    1.2 mas or with an error over 40 % gives no usable distance: such a star stays ``FAR_STAR`` parsecs away, where
+    the camera never travels.
+
+    The catalogue spreads the members of the star cluster over about 40 parsecs along the line to the Sun, because
+    the parallax error is larger than the cluster. All members go to the distance of the cluster, with a depth
+    scatter of the cluster size, and keep their light as seen from the Sun. Model stars join them: the faint
+    members of the cluster that the catalogue does not hold.
+
+    The order of the rows: the members of the cluster first, the brightest member first; then the other stars, the
+    brightest as seen from the Sun first. The star shader and tests/run.py rely on that order.
+
+    Returns (stars, count of cluster members, centre of the cluster).
     """
     rows = []
     number = lambda text, default: float(text) if text.strip() else default
@@ -103,17 +126,35 @@ def stars(path):
         except ValueError:
             continue
     data = np.array(rows)
-    data = data[np.argsort(data[:, 2], kind="stable")]          # brightest first
     ra, dec = np.radians(data[:, 0]), np.radians(data[:, 1])
     direction = np.stack([np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)], -1)
     parallax, error = data[:, 4], data[:, 5]
     near = (parallax > 1.2) & (error < .4 * parallax)
     distance = np.where(near, 1000 / np.maximum(parallax, 1e-3), FAR_STAR)
-    bv = np.clip(data[:, 3], -.4, 2.0)
-    temperature = 4600 * (1 / (.92 * bv + 1.7) + 1 / (.92 * bv + .62))      # Ballesteros 2012
     light = STAR_GAIN * np.power(10.0, -.4 * (data[:, 2] - 2.0)) * (distance / 10) ** 2
     print("stars with a usable distance", int(near.sum()), "of", len(data))
-    return np.concatenate([direction * distance[:, None], light[:, None], blackbody(temperature)], -1).astype(np.float32)
+    # The cluster, in the order of the catalogue file.
+    rng = np.random.default_rng(9)
+    ra, dec = np.radians(CLUSTER["ra"]), np.radians(CLUSTER["dec"])
+    toward = np.array([np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)])
+    centre = toward * CLUSTER["distance"]
+    low, high = (1000 / v for v in CLUSTER["parallax"][::-1])
+    member = (np.degrees(np.arccos(np.clip(direction @ toward, -1, 1))) < CLUSTER["window"]) & (distance > low) & (distance < high)
+    depth = CLUSTER["distance"] + rng.normal(0, CLUSTER_DEPTH, int(member.sum()))
+    light[member] *= (depth / distance[member]) ** 2
+    distance[member] = depth
+    field = np.concatenate([direction * distance[:, None], light[:, None], colour_of(data[:, 3])], -1).astype(np.float32)
+    others = field[~member][np.argsort(data[~member, 2], kind="stable")]
+    # Model members.
+    place = rng.normal(0, 1.0, (CLUSTER_MODEL, 3)) * (1.7 / np.sqrt(np.maximum(rng.random(CLUSTER_MODEL) ** (-2 / 3) - 1, .05)))[:, None]
+    place = centre + np.clip(place, -9, 9)
+    absolute = rng.uniform(3.8, 9.5, CLUSTER_MODEL)
+    bv = np.interp(absolute, [3, 4, 5, 6, 8, 10], [.42, .55, .68, .85, 1.25, 1.5]) + rng.normal(0, .05, CLUSTER_MODEL)
+    model = np.concatenate([place, (STAR_GAIN * np.power(10.0, -.4 * (absolute - 2.0)))[:, None], colour_of(bv)], -1).astype(np.float32)
+    print("cluster members", int(member.sum()), "model members", CLUSTER_MODEL)
+    members = np.concatenate([field[member], model])
+    members = members[np.argsort(-members[:, 3], kind="stable")]
+    return np.concatenate([members, others]), len(members), centre
 
 
 def sky_cube(rc, path):
@@ -340,8 +381,10 @@ def glyphs():
     return np.asarray(atlas), cells, pad / scale, scale
 
 
-def header(catalogue, cells, pad, glyph_scale, rings):
+def header(catalogue, members, centre, cells, pad, glyph_scale, rings):
     star_count = len(catalogue)
+    member_rows = ",\n".join("  {" + ", ".join(f"{v!r}f" for v in row.tolist()) + "}" for row in catalogue[:CLUSTER_BRIGHT])
+    centre_text = ", ".join(f"{float(np.float32(v))!r}f" for v in centre)
     # The catalogue star of the red supergiant: the star nearest to that place on the sky.
     ra, dec = np.radians(SUPERGIANT)
     toward = np.array([np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)])
@@ -364,6 +407,14 @@ inline constexpr int Face = {FACE}, Stars = {star_count};
 // The red supergiant that the flight visits: row in the star file, and the place of that row in parsecs.
 inline constexpr int Supergiant = {giant};
 inline constexpr float SupergiantPlace[3] = {{{giant_place}}};
+// The star cluster that the flight visits: the centre in parsecs, the count of members (the first rows of the star
+// file), and a copy of the brightest rows (place in parsecs, light at 10 parsecs, colour). These members light the
+// dust of the cluster.
+inline constexpr float ClusterCentre[3] = {{{centre_text}}};
+inline constexpr int ClusterMembers = {members}, ClusterBright = {CLUSTER_BRIGHT};
+inline constexpr float ClusterStars[{CLUSTER_BRIGHT}][7] = {{
+{member_rows}
+}};
 inline constexpr int PlanetWidth = {PLANET[0]}, PlanetHeight = {PLANET[1]}, RingCount = {RINGS}, MoonWidth = {MOON[0]}, MoonHeight = {MOON[1]};
 inline constexpr float PlanetPolar = {PLANET_POLAR:.3f}f, RingInner = {RING_IN:.2f}f, RingOuter = {RING_OUT:.2f}f;   // planet radii
 inline constexpr int CloudSize = {CLOUDS}, NebulaSize = {NEBULA};
@@ -396,7 +447,7 @@ def main():
     import render_cosmos as rc
     wanted = lambda name: not args.only or name in args.only
     OUT.mkdir(parents=True, exist_ok=True)
-    catalogue = stars(args.data / "hipparcos.tsv")
+    catalogue, members, centre = stars(args.data / "hipparcos.tsv")
     atlas, cells, pad, glyph_scale = glyphs()
     if wanted("stars"):
         write("stars.bin", (len(catalogue), 7, 0), catalogue)
@@ -417,7 +468,7 @@ def main():
         # The column comes from the bytes of the noise, as the shaders read them.
         write("nebula.bin", (NEBULA, NEBULA, 1), coded(nebula_column(np.round(volume * 255).astype(np.float32) / 255) / COLUMN_MAX))
     (ROOT / "src").mkdir(exist_ok=True)
-    (ROOT / "src/Baked.h").write_text(header(catalogue, cells, pad, glyph_scale, rings))
+    (ROOT / "src/Baked.h").write_text(header(catalogue, members, centre, cells, pad, glyph_scale, rings))
     print("stars", len(catalogue), "glyphs", len(cells))
 
 

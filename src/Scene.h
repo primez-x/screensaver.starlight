@@ -166,6 +166,21 @@ struct StarView
   float disc = 0;                // share of the star that draws as a disc; the point of the star field keeps the rest
 };
 
+// ---- The star cluster (the Pleiades): the stars are part of the star field; thin dust round the cluster reflects
+// the light of the brightest members.
+inline constexpr int ClusterLamps = 8;                // members that light the dust
+struct Lamp { Vec3 place; float power; };             // place from the centre of the cluster in cloud radii
+struct ClusterView
+{
+  Vec3 eye;                      // camera place from the centre of the cluster, in cloud radii (sky axes)
+  std::array<Lamp, ClusterLamps> lamp;
+  int lamps = 0;
+  float share = 0;               // 0: no dust in the frame; 1: the dust at full light
+};
+// The dust shows at full light inside ClusterNear radii and is gone beyond ClusterFar. The red supergiant stands
+// 25 radii from the cluster: the dust must end before that stop.
+inline constexpr float ClusterNear = 10, ClusterFar = 24;
+
 struct Frame
 {
   Vec3 right, up, forward;       // camera axes in sky (ICRS) coordinates; right = forward cross up
@@ -174,6 +189,7 @@ struct Frame
   PlanetView planet;
   NebulaView nebula;
   StarView star;
+  ClusterView cluster;
   std::array<Point, MaxBodies> points;   // story bodies as seen from the camera, and free lights
   int pointCount = 0;
   float sky = 1, stars = 1;      // gain of the sky map and of the star field

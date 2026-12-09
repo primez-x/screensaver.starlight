@@ -41,11 +41,11 @@ private:
   void Quad();
   bool m_ready = false;
   std::string m_error;
-  unsigned m_sky = 0, m_field = 0, m_points = 0, m_disk = 0, m_beam = 0, m_globe = 0, m_nebula = 0, m_copy = 0, m_sun = 0, m_blur = 0, m_tone = 0, m_pack = 0;
+  unsigned m_sky = 0, m_field = 0, m_points = 0, m_disk = 0, m_beam = 0, m_globe = 0, m_nebula = 0, m_dust = 0, m_copy = 0, m_sun = 0, m_blur = 0, m_tone = 0, m_pack = 0;
   unsigned m_glyph = 0;
   std::map<std::pair<unsigned, std::string>, int> m_uniforms;
   int m_screen = 0;
-  Target m_scene, m_half, m_glow[4][2], m_meter, m_packed;      // m_half: the nebula marches at half the size of the scene
+  Target m_scene, m_cloud[2], m_glow[4][2], m_meter, m_packed;  // m_cloud: a cloud marches at half the size of the scene
   unsigned m_quadBuffer = 0, m_starBuffer = 0, m_bodyBuffer = 0, m_textBuffer = 0, m_reads[2] = {};
   unsigned m_cube = 0, m_noise = 0, m_atlas = 0, m_bend = 0, m_images = 0, m_orbit = 0, m_planetMap = 0, m_ringMap = 0, m_moonMap = 0;
   unsigned m_clouds = 0, m_column = 0;       // volumes of the nebula: cloud noise and gas column

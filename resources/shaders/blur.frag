@@ -1,6 +1,6 @@
 #version 300 es
 precision highp float;
-// One direction of a Gaussian blur, for the glow of bright light.
+// One direction of a Gaussian blur, for the glow of bright light and for the march of a cloud.
 uniform sampler2D uSource;
 uniform vec4 uBlur;                    // step in texture coordinates (x, y), sigma in steps, source level
 in vec2 vUv;

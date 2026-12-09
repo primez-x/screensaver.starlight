@@ -100,7 +100,8 @@ const Stop Stops[StopCount] = {
   Make(Object::Planet, 0, PlanetPlace, 1.9531e-9, PlanetNode, PlanetAxis, PlanetKeys),                   // the radius of Saturn
   Make(Object::Nebula, 480, NebulaPlace, 6.0, NebulaNode, NebulaAxis, NebulaKeys),                        // a cloud of 6 parsecs radius
   Make(Object::Hole, 960, HolePlace, MassParsec, DiskNode, DiskNormal, HoleOneKeys),
-  Make(Object::Cluster, 1440, FromSky(56.75, 24.12) * 135.0, 3.2, GalaxyNode, GalaxyPole, ClusterKeys),   // the Pleiades
+  // The star cluster (the Pleiades) stands at the centre that the bake gave the members. The unit is the radius of the dust.
+  Make(Object::Cluster, 1440, Vec3d{baked::ClusterCentre[0], baked::ClusterCentre[1], baked::ClusterCentre[2]}, 3.2, GalaxyNode, GalaxyPole, ClusterKeys),
   Make(Object::Hole, 1800, HolePlace, MassParsec, DiskNode, DiskNormal, HoleTwoKeys),
   Make(Object::Galaxy, 2220, GalaxyCentre * 8000.0, 1000.0, GalaxyNode * -1.0, GalaxyPole, GalaxyKeys),
   Make(Object::Hole, 2580, HolePlace, MassParsec, DiskNode, DiskNormal, HoleThreeKeys),

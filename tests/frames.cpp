@@ -22,6 +22,7 @@
 //   level activity jet jetFront disk / point direction(3) lens light(3) soft / clock hours minutes day month
 //   star direction(3) light / globe centre(3) axis(3) prime(3) scale polar ringInner ringOuter haze tint(3) moon disc
 //   nebula eye(3) x(3) y(3) z(3) share / sun centre(3) drift disc
+//   cluster eye(3) share / lamp place(3) power (up to 8 lines)
 #include "Journey.h"
 #include "Renderer.h"
 #include <EGL/egl.h>
@@ -95,6 +96,12 @@ Job ReadSpec(const std::string& path)
     else if (key == "clock") in >> job.clock.hours >> job.clock.minutes >> job.clock.day >> job.clock.month;
     else if (key == "star") frame.planet.star = vec(in), in >> frame.planet.starLight;
     else if (key == "sun") frame.star.centre = vec(in), in >> frame.star.drift >> frame.star.disc;
+    else if (key == "cluster") frame.cluster.eye = vec(in), in >> frame.cluster.share;
+    else if (key == "lamp" && frame.cluster.lamps < ClusterLamps)
+    {
+      Lamp& lamp = frame.cluster.lamp[frame.cluster.lamps++];
+      lamp.place = vec(in), in >> lamp.power;
+    }
     else if (key == "nebula") frame.nebula.eye = vec(in), frame.nebula.x = vec(in), frame.nebula.y = vec(in), frame.nebula.z = vec(in), in >> frame.nebula.share;
     else if (key == "globe" && frame.planet.count < MaxGlobes)
     {
@@ -140,6 +147,18 @@ void WriteSpec(const std::string& path, const Job& job, float exposure)
     out << "nebula";
     vec(frame.nebula.eye), vec(frame.nebula.x), vec(frame.nebula.y), vec(frame.nebula.z);
     out << ' ' << frame.nebula.share << '\n';
+  }
+  if (frame.cluster.share > 0)
+  {
+    out << "cluster";
+    vec(frame.cluster.eye);
+    out << ' ' << frame.cluster.share << '\n';
+    for (int k = 0; k < frame.cluster.lamps; ++k)
+    {
+      out << "lamp";
+      vec(frame.cluster.lamp[k].place);
+      out << ' ' << frame.cluster.lamp[k].power << '\n';
+    }
   }
   if (frame.star.disc > 0)
   {

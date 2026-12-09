@@ -56,6 +56,11 @@
 //    share the light;
 //  - the camera flies into the star;
 //  - the camera does not expose for the bright star as the design round set (5% mean light).
+// The star cluster:
+//  - the stop is not at the centre of the cluster of the star file, so the dust and the stars part;
+//  - the dust is not at the place of the stop, pops in, or shows at another stop;
+//  - the lamps of the dust are not the brightest members of the cluster, or stand at the wrong places;
+//  - the glare of a bright member does not sit on the star.
 // Exposure:
 //  - the exposure jumps in one frame, swings round the target with the delay of the light meter, or never reaches the target;
 //  - a black frame drives the exposure to infinity or to a NaN;
@@ -552,6 +557,55 @@ int main()
     }
     Check(whole && part && none, "the stop at the star never shows the whole disc, the change from the point, or the point alone");
     Check(AtHour(scene, 1000).star.disc == 0 && AtHour(scene, 100).star.disc == 0 && AtHour(scene, 3300).star.disc == 0, "the disc of the star shows at another stop");
+  }
+
+  // ---- the star cluster
+  {
+    const Scene scene(8, deep);
+    int clusterStop = 0;
+    while (StopAt(clusterStop).object != Object::Cluster) ++clusterStop;
+    const Stop& stop = StopAt(clusterStop);
+    Check(Length(stop.place - Vec3d{baked::ClusterCentre[0], baked::ClusterCentre[1], baked::ClusterCentre[2]}) < 1e-9, "the stop of the cluster is not at the centre of the cluster");
+    const double arrive = stop.keys[0].time, leave = stop.keys[stop.count - 1].time;
+    bool full = false, partly = false, absent = false;
+    float shareBefore = -1;
+    for (double hour = arrive - 60; hour < leave + 60; hour += 0.25)
+    {
+      const Frame frame = AtHour(scene, hour);
+      const Pose pose = PoseAt(hour);
+      const ClusterView& view = frame.cluster;
+      const Vec3d fromCentre = (pose.eye - stop.place) * (1 / stop.unit);
+      const double range = Length(fromCentre);
+      Check((range > ClusterNear || view.share == 1) && (range < ClusterFar || view.share == 0) && view.share >= 0 && view.share <= 1, "the dust does not fade with the distance");
+      if (shareBefore >= 0) Check(std::fabs(view.share - shareBefore) < 0.1f, "the dust pops in");
+      shareBefore = view.share;
+      full |= view.share == 1, partly |= view.share > 0 && view.share < 1, absent |= view.share == 0;
+      if (view.share == 0) continue;
+      Check(Length(view.eye - Narrow(fromCentre)) < 1e-4f * static_cast<float>(1 + range), "the dust is not at the place of the stop");
+      Check(frame.hole.radius == 0 && frame.nebula.share == 0 && frame.star.disc == 0, "the dust shows with another object");
+      Check(view.lamps == ClusterLamps, "the dust has the wrong count of lamps");
+      for (int k = 0; k < baked::ClusterBright; ++k)
+      {
+        const float* member = baked::ClusterStars[k];
+        const Vec3 place = (Vec3{member[0], member[1], member[2]} - Narrow(stop.place)) * static_cast<float>(1 / stop.unit);
+        if (k < view.lamps)
+          Check(Length(view.lamp[k].place - place) < 1e-3f && view.lamp[k].power > 0 && (k == 0 || view.lamp[k].power <= view.lamp[k - 1].power),
+                "a lamp of the dust is not a bright member of the cluster");
+        // The glare of that member: a soft free point toward the star.
+        const Vec3 toward = Unit(Vec3{member[0], member[1], member[2]} - frame.eye);
+        bool glare = false;
+        for (int i = 0; i < frame.pointCount; ++i) glare |= frame.points[i].lens < 0 && frame.points[i].soft > 0 && Dot(frame.points[i].direction, toward) > 0.999999f;
+        Check(glare, "the glare of a bright member does not sit on the star");
+      }
+    }
+    Check(full && partly && absent, "the stop at the cluster never shows the dust at full light, in the fade, or absent");
+    for (int other = 0; other < StopCount; ++other)
+    {
+      const Stop& away = StopAt(other);
+      if (away.object == Object::Cluster) continue;
+      for (double hour = away.keys[0].time; hour <= away.keys[away.count - 1].time; hour += 1)
+        Check(AtHour(scene, hour).cluster.share == 0, "the dust of the cluster shows at another stop");
+    }
   }
 
   // ---- the far hole

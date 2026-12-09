@@ -11,6 +11,7 @@ inline constexpr char LensDiskFrag[] = R"GLSL(@lens_disk_frag@)GLSL";
 inline constexpr char BeamFrag[] = R"GLSL(@beam_frag@)GLSL";
 inline constexpr char PlanetFrag[] = R"GLSL(@planet_frag@)GLSL";
 inline constexpr char NebulaFrag[] = R"GLSL(@nebula_baked_frag@)GLSL";
+inline constexpr char DustFrag[] = R"GLSL(@dust_frag@)GLSL";
 inline constexpr char CopyFrag[] = R"GLSL(@copy_frag@)GLSL";
 inline constexpr char SunFrag[] = R"GLSL(@sun_frag@)GLSL";
 inline constexpr char BlurFrag[] = R"GLSL(@blur_frag@)GLSL";

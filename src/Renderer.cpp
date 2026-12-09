@@ -15,12 +15,22 @@ constexpr int SceneLines = 1080;                 // the scene target has at most
 constexpr int BendCount = 1024, ImageCount = 2048, OrbitSize = 1024;
 constexpr int MeterSize = 512;                   // a power of two: the smallest mipmap level then holds the exact mean
 constexpr float DiskScale = 1.102f;              // disk light scale: the far view equals the disk maps of version 2.0.0
-constexpr float StarCap = 70;                    // largest light of one star before the hole bends that light
+// Largest light of one star before the hole bends that light. A star that the route passes must not flash; the members
+// of the star cluster are the sight of a stop and stand close to the camera there.
+constexpr float StarCap = 70, ClusterCap = 900;
 // The look of the nebula: light gain, dust strength, march steps, power of the star group; the colours of hydrogen
 // light, oxygen light and the ionisation fronts; the colour of starlight that the dust reflects.
 constexpr float NebulaGain = 0.62f, NebulaDust = 16, NebulaSteps = 64, NebulaPower = 1;
 constexpr float NebulaPalette[9] = {1.0f, 0.15f, 0.20f, 0.08f, 0.72f, 0.70f, 1.0f, 0.22f, 0.10f};
 constexpr float NebulaShine[3] = {0.35f, 0.50f, 1.0f};
+// The look of the dust of the star cluster: light gain, strength of the fibre direction, cloud seed, march steps;
+// the colour of the starlight that the dust reflects.
+constexpr float DustGain = 3.2f, DustFibres = 0.93f, DustSeed = 0.37f, DustSteps = 64;
+constexpr float DustShine[3] = {0.26f, 0.46f, 1.0f};
+static_assert(sizeof(Lamp) == 4 * sizeof(float), "the lamps go to the dust shader as rows of four numbers");
+// A cloud march takes few steps and shifts the steps from pixel to pixel. Without a blur that shift shows as a weave
+// in the cloud. Sigma of the blur in pixels of the cloud target.
+constexpr float CloudBlur = 0.8f;
 // The look of the red supergiant: a few huge convection cells, a soft dark limb, gas that streams away.
 // Cell scale, heat contrast and lane width; darkening and reddening of the limb; light of the cell centres and of
 // the lanes; outer gas (gain, fall with distance, streamer contrast, width of the soft limb) and the tint of that gas.
@@ -182,6 +192,7 @@ bool Renderer::Init(const std::string& dataFolder)
   m_beam = Program(shader::ScreenVert, shader::BeamFrag);
   m_globe = Program(shader::ScreenVert, shader::PlanetFrag);
   m_nebula = Program(shader::ScreenVert, shader::NebulaFrag);
+  m_dust = Program(shader::ScreenVert, shader::DustFrag);
   m_copy = Program(shader::ScreenVert, shader::CopyFrag);
   m_sun = Program(shader::ScreenVert, shader::SunFrag);
   m_blur = Program(shader::ScreenVert, shader::BlurFrag);
@@ -270,10 +281,10 @@ void Renderer::Release()
     if (target.texture) glDeleteTextures(1, &target.texture);
     target = Target{};
   };
-  drop(m_scene), drop(m_half), drop(m_meter), drop(m_packed);
+  drop(m_scene), drop(m_cloud[0]), drop(m_cloud[1]), drop(m_meter), drop(m_packed);
   for (auto& level : m_glow)
     for (Target& target : level) drop(target);
-  for (unsigned* program : {&m_sky, &m_field, &m_points, &m_disk, &m_beam, &m_globe, &m_nebula, &m_copy, &m_sun, &m_blur, &m_tone, &m_pack, &m_glyph})
+  for (unsigned* program : {&m_sky, &m_field, &m_points, &m_disk, &m_beam, &m_globe, &m_nebula, &m_dust, &m_copy, &m_sun, &m_blur, &m_tone, &m_pack, &m_glyph})
   {
     if (*program) glDeleteProgram(*program);
     *program = 0;
@@ -325,7 +336,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   if (sceneWidth != m_scene.width || sceneHeight != m_scene.height)
   {
     bool complete = Float(m_scene, sceneWidth, sceneHeight, true);
-    complete = Float(m_half, std::max(sceneWidth / 2, 1), std::max(sceneHeight / 2, 1), false) && complete;
+    for (Target& target : m_cloud) complete = Float(target, std::max(sceneWidth / 2, 1), std::max(sceneHeight / 2, 1), false) && complete;
     for (int level = 0; level < 4; ++level)
       for (Target& target : m_glow[level])
         complete = Float(target, std::max(sceneWidth / Glow[level].scale, 1), std::max(sceneHeight / Glow[level].scale, 1), false) && complete;
@@ -448,7 +459,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   glBlendFunc(GL_ONE, GL_ONE);
   glUseProgram(m_field);
   vec3(m_field, "uEye", frame.eye);
-  glUniform1f(At(m_field, "uCap"), StarCap);
+  glUniform3f(At(m_field, "uCap"), StarCap, ClusterCap, static_cast<float>(baked::ClusterMembers));
   glUniform2f(At(m_field, "uHide"), static_cast<float>(baked::Supergiant), frame.star.disc);
   Bind(At(m_field, "uImages"), 0, GL_TEXTURE_2D, m_images);
   glEnableVertexAttribArray(1);
@@ -520,37 +531,63 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     glDisable(GL_SCISSOR_TEST);
   }
 
-  // 7. The nebula: marched at half the size of the scene, where the soft gas loses nothing, then laid over the scene.
+  // 7. A cloud: the nebula, or the dust of the star cluster. The march runs at half the size of the scene; a small
+  // blur joins the shifted steps of the pixels, and the result goes over the scene. The route never shows both clouds
+  // in one frame.
   const NebulaView& nebula = frame.nebula;
-  if (nebula.share > 0)
+  const ClusterView& cluster = frame.cluster;
+  if (nebula.share > 0 || cluster.share > 0)
   {
-    glBindFramebuffer(GL_FRAMEBUFFER, m_half.buffer);
-    glViewport(0, 0, m_half.width, m_half.height);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_cloud[0].buffer);
+    glViewport(0, 0, m_cloud[0].width, m_cloud[0].height);
     glDisable(GL_BLEND);
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
-    looking(m_nebula);
-    vec3(m_nebula, "uEye", nebula.eye);
-    // Column-major: nebula direction = (x, y, z) . sky direction
-    const float turn[9] = {nebula.x.x, nebula.y.x, nebula.z.x, nebula.x.y, nebula.y.y, nebula.z.y, nebula.x.z, nebula.y.z, nebula.z.z};
-    glUniformMatrix3fv(At(m_nebula, "uTurn"), 1, GL_FALSE, turn);
-    glUniform4f(At(m_nebula, "uStar"), baked::NebulaStar[0], baked::NebulaStar[1], baked::NebulaStar[2], NebulaPower);
-    glUniform4f(At(m_nebula, "uLook"), NebulaGain * frame.fade * nebula.share, NebulaDust, baked::NebulaSeed, NebulaSteps);
-    glUniformMatrix3fv(At(m_nebula, "uPalette"), 1, GL_FALSE, NebulaPalette);
-    glUniform3fv(At(m_nebula, "uShine"), 1, NebulaShine);
-    glUniform2f(At(m_nebula, "uCube"), baked::NebulaHalf, baked::ColumnMax);
-    Bind(At(m_nebula, "uVolume"), 0, GL_TEXTURE_3D, m_clouds);
-    Bind(At(m_nebula, "uColumn"), 1, GL_TEXTURE_3D, m_column);
+    if (nebula.share > 0)
+    {
+      looking(m_nebula);
+      vec3(m_nebula, "uEye", nebula.eye);
+      // Column-major: nebula direction = (x, y, z) . sky direction
+      const float turn[9] = {nebula.x.x, nebula.y.x, nebula.z.x, nebula.x.y, nebula.y.y, nebula.z.y, nebula.x.z, nebula.y.z, nebula.z.z};
+      glUniformMatrix3fv(At(m_nebula, "uTurn"), 1, GL_FALSE, turn);
+      glUniform4f(At(m_nebula, "uStar"), baked::NebulaStar[0], baked::NebulaStar[1], baked::NebulaStar[2], NebulaPower);
+      glUniform4f(At(m_nebula, "uLook"), NebulaGain * frame.fade * nebula.share, NebulaDust, baked::NebulaSeed, NebulaSteps);
+      glUniformMatrix3fv(At(m_nebula, "uPalette"), 1, GL_FALSE, NebulaPalette);
+      glUniform3fv(At(m_nebula, "uShine"), 1, NebulaShine);
+      glUniform2f(At(m_nebula, "uCube"), baked::NebulaHalf, baked::ColumnMax);
+      Bind(At(m_nebula, "uVolume"), 0, GL_TEXTURE_3D, m_clouds);
+      Bind(At(m_nebula, "uColumn"), 1, GL_TEXTURE_3D, m_column);
+    }
+    else
+    {
+      looking(m_dust);
+      vec3(m_dust, "uEye", cluster.eye);
+      glUniform4fv(At(m_dust, "uLamp"), cluster.lamps, reinterpret_cast<const float*>(cluster.lamp.data()));
+      glUniform1i(At(m_dust, "uLamps"), cluster.lamps);
+      glUniform4f(At(m_dust, "uLook"), DustGain * frame.fade * cluster.share, DustFibres, DustSeed, DustSteps);
+      glUniform3fv(At(m_dust, "uShine"), 1, DustShine);
+      Bind(At(m_dust, "uVolume"), 0, GL_TEXTURE_3D, m_clouds);
+    }
     Quad();
+    glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_3D, 0);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_3D, 0);
+    glUseProgram(m_blur);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_cloud[1].buffer);
+    Bind(At(m_blur, "uSource"), 0, GL_TEXTURE_2D, m_cloud[0].texture);
+    glUniform4f(At(m_blur, "uBlur"), 1.0f / m_cloud[0].width, 0, CloudBlur, 0);
+    Quad();
+    glBindFramebuffer(GL_FRAMEBUFFER, m_cloud[0].buffer);
+    glBindTexture(GL_TEXTURE_2D, m_cloud[1].texture);
+    glUniform4f(At(m_blur, "uBlur"), 0, 1.0f / m_cloud[0].height, CloudBlur, 0);
+    Quad();
     glBindFramebuffer(GL_FRAMEBUFFER, m_scene.buffer);
     glViewport(0, 0, sceneWidth, sceneHeight);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(m_copy);
-    Bind(At(m_copy, "uSource"), 0, GL_TEXTURE_2D, m_half.texture);
+    Bind(At(m_copy, "uSource"), 0, GL_TEXTURE_2D, m_cloud[0].texture);
     Quad();
   }
 

@@ -2,7 +2,7 @@
 precision highp float;
 precision highp sampler3D;
 // Thin dust that reflects the light of nearby stars: the blue haze of a young star cluster. Lengths
-// are cloud radii. This shader is the reference form; the add-on draws the baked volume.
+// are cloud radii. The dust ends at one radius from the cloud centre.
 uniform sampler3D uVolume;           // three channels of tiling cloud noise, mean 0.5
 uniform mat3 uCamera;
 uniform vec2 uTan;

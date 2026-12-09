@@ -63,6 +63,9 @@ constexpr float GroupStars[NebulaStars][4] = {
   {-0.0108f, -0.0668f, 0.0124f, 90}, {0.0377f, -0.1009f, 0.0534f, 50}, {0.0165f, 0.0113f, 0.0935f, 30}, {0.0987f, 0.0069f, 0.0581f, 18},
   {0.0801f, 0.0327f, 0.0371f, 12}, {0.0714f, -0.0215f, 0.1104f, 9}, {0.0207f, -0.0306f, 0.0727f, 7}};
 constexpr float GroupGlow[3] = {10, 8, 6};            // soft glow round the three brightest stars, in pixels
+// The star cluster. Power of a lamp of the dust per light of the star at 10 parsecs. The glare of a bright member:
+// share of the light of the star, largest light of the star that counts, size in pixels.
+constexpr float LampPower = 2.2e-5f, GlareShare = 0.0016f, GlareCap = 4000, GlareSoft = 7;
 const Vec3 GroupColour{0.72f, 0.82f, 1.0f};           // hot blue stars
 
 // The light of the whole disk as one point, for a far camera: peak light times the square of the radius, by the sine
@@ -517,6 +520,30 @@ Frame Scene::At(double seconds) const
       // The cells drift slowly, and start each hour from the same pattern.
       frame.star.drift = static_cast<float>((hour - std::floor(hour / HourSeconds) * HourSeconds) * 0.004);
       frame.target = 0.045f + 0.005f * disc;
+    }
+  }
+
+  // ---- The dust of the star cluster, lit by the brightest members, and the glare of those members.
+  {
+    const Stop& cluster = StopOf(Object::Cluster);
+    const Vec3d fromCentre = (pose.eye - cluster.place) * (1 / cluster.unit);
+    const float share = 1 - Smooth(ClusterNear, ClusterFar, static_cast<float>(Length(fromCentre)));
+    if (share > 0)
+    {
+      ClusterView& view = frame.cluster;
+      view.eye = Narrow(fromCentre);
+      view.share = share;
+      view.lamps = ClusterLamps;
+      for (int k = 0; k < baked::ClusterBright; ++k)
+      {
+        const float* member = baked::ClusterStars[k];
+        const Vec3 place{member[0], member[1], member[2]};
+        if (k < ClusterLamps) view.lamp[k] = {(place - Narrow(cluster.place)) * static_cast<float>(1 / cluster.unit), member[3] * LampPower};
+        // A soft glow round the star, by the light that reaches the camera.
+        const Vec3 away = place - frame.eye;
+        const float light = std::min(member[3] * 100 / Dot(away, away), GlareCap) * GlareShare * share;
+        free(Unit(away), Vec3{member[4], member[5], member[6]} * light, GlareSoft);
+      }
     }
   }
 
