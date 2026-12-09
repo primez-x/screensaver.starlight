@@ -60,8 +60,9 @@ int main()
   // Far camera: small angles keep the impact parameter.
   {
     const CameraState far = Hovering(2e4);
-    const double alpha = 1e-3;
-    Check(Near(Arriving(far, alpha).impact, 2e4 * std::sin(alpha) / std::sqrt(1 - 2 / 2e4), 1e-12), "a far camera loses the small look angles");
+    // At this angle 1 - cos^2 keeps only two digits in double precision; the sine keeps all of them.
+    const double alpha = 1e-7;
+    Check(Near(Arriving(far, alpha).impact, 2e4 * std::sin(alpha) / std::sqrt(1 - 2 / 2e4), 1e-9, 0), "a far camera loses the small look angles");
   }
   // Energy gain.
   for (double alpha : {0.1, 1.0, 2.0, 3.0})
