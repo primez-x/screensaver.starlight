@@ -11,11 +11,33 @@ uniform vec4 uLens;                  // shadow angle, ln(first offset), 1 / ln(l
 uniform vec2 uGain;                  // display gain of the sky texture, fade
 in vec2 vNdc;
 out vec4 fragment;
+// The camera near the hole: radius, speed of free fall past a hovering observer, radial speed of the
+// camera against free fall (outward positive; equal to the second value for a hovering camera), and the
+// Lorentz factor of that speed. Free fall from rest at infinity is a frame that stays regular at the horizon.
+uniform vec4 uFrame;
+// Light that arrives from a look direction with cosine `c` and sine `s` against the hole direction:
+// impact parameter (x), energy gain of the camera against a far observer (y). x is negative where no
+// light from outside arrives.
+vec2 arriving(float c, float s)
+{
+  float away = (-c - uFrame.z) / (1.0 + uFrame.z * c);      // outward part of the look direction in free fall
+  float side = s / (uFrame.w * (1.0 + uFrame.z * c));       // sideways part; from the sine, so small angles keep full precision
+  float energy = 1.0 + uFrame.y * away;
+  if (energy <= 1e-6) return vec2(-1.0, 0.0);
+  return vec2(uFrame.x * side, uFrame.w * (1.0 + uFrame.z * away)) / energy;
+}
+// Colour of light whose frequency changed by the factor `g`: bluer above 1, redder below. The largest channel stays.
+vec3 shifted(vec3 rgb, float g)
+{
+  float k = clamp(log2(max(g, 1e-3)), -3.0, 3.0);
+  vec3 t = rgb * exp2(k * vec3(-0.9, 0.0, 1.1));
+  return t * (max(rgb.r, max(rgb.g, rgb.b)) / max(max(t.r, max(t.g, t.b)), 1e-9));
+}
 void main()
 {
   vec3 d = normalize(uCamera * vec3(vNdc * uTan, 1.0));
   vec3 source = d;
-  float seen = 1.0;
+  float seen = 1.0, gain = 1.0;
   if (uLens.w > 0.5)
   {
     float c = dot(d, uHole);
@@ -30,10 +52,14 @@ void main()
       float size = float(textureSize(uBend, 0).x);
       float angle = texture(uBend, vec2((at * (size - 1.0) + 0.5) / size, 0.5)).r;
       source = cos(angle) * uHole + sin(angle) * (across / max(s, 1e-9));
+      gain = arriving(c, s).y;
     }
   }
   // The texture holds display values. Scene light l shows as 1 - exp(-l), so l = -ln(1 - linear).
   vec3 shown = clamp(texture(uSky, source).rgb * uGain.x, 0.0, 0.98);
   vec3 linear = mix(shown / 12.92, pow((shown + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), shown));
-  fragment = vec4(-log(1.0 - linear) * (seen * uGain.y), 1.0);
+  // Surface light grows with the fourth power of the energy gain. The texture holds display values,
+  // so this step and the colour shift are approximate; the geometry is exact.
+  float boost = min(gain * gain * gain * gain, 60.0);
+  fragment = vec4(shifted(-log(1.0 - linear), gain) * (boost * seen * uGain.y), 1.0);
 }
