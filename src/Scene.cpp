@@ -85,6 +85,8 @@ constexpr float StreamSeconds = static_cast<float>(DisruptionSeconds) * 1.2f;
 const Vec3 Ice{0.8f, 0.9f, 1.0f};
 // Points per line of matter. The points stand close enough that a camera at twice BodyRange sees one ribbon.
 constexpr int Debris = 750, Trail = 125;
+// Puffs of the gas cloud. The cloud is a wide ribbon: seen from over the pole of the disk the puffs must still overlap.
+constexpr int Puffs = 600;
 
 }
 
@@ -167,12 +169,12 @@ Story StoryAt(double seconds, const Settings& settings)
   {
     const Vec3 from = InDisk(72, 2.2f), axis = Unit(Normal * std::cos(0.45f) + Cross(from, Normal) * (std::sin(0.45f) / 72));
     const Vec3 tint{settings.accent2[0], settings.accent2[1], settings.accent2[2]};
-    for (int j = 0; j < 200; ++j)
+    for (int j = 0; j < Puffs; ++j)
     {
-      const float at = cloud + ((j + Hash(j, 21)) / 100 - 1) * (0.03f + 0.2f * Smooth(0.1f, 0.8f, cloud));
+      const float at = cloud + ((j + Hash(j, 21)) / (Puffs / 2) - 1) * (0.03f + 0.2f * Smooth(0.1f, 0.8f, cloud));
       const float glow = Smooth(0.0f, 0.06f, at) * (1 - Smooth(0.9f, 1.0f, at));
       add(Infall(from, axis, 9 + 14 * Hash(j, 22), 1.4f, at) + Normal * ((Hash(j, 23) - 0.5f) * 6 * (1 - at)),
-          (tint * 0.6f + Vec3{0.4f, 0.4f, 0.4f}) * (0.016f * glow), 8.0f);
+          (tint * 0.6f + Vec3{0.4f, 0.4f, 0.4f}) * (3.2f / Puffs * glow), 10.0f);
     }
   }
 
