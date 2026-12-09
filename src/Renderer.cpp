@@ -16,6 +16,11 @@ constexpr int BendCount = 1024, ImageCount = 2048, OrbitSize = 1024;
 constexpr int MeterSize = 512;                   // a power of two: the smallest mipmap level then holds the exact mean
 constexpr float DiskScale = 1.102f;              // disk light scale: the far view equals the disk maps of version 2.0.0
 constexpr float StarCap = 70;                    // largest light of one star before the hole bends that light
+// The look of the nebula: light gain, dust strength, march steps, power of the star group; the colours of hydrogen
+// light, oxygen light and the ionisation fronts; the colour of starlight that the dust reflects.
+constexpr float NebulaGain = 0.62f, NebulaDust = 16, NebulaSteps = 64, NebulaPower = 1;
+constexpr float NebulaPalette[9] = {1.0f, 0.15f, 0.20f, 0.08f, 0.72f, 0.70f, 1.0f, 0.22f, 0.10f};
+constexpr float NebulaShine[3] = {0.35f, 0.50f, 1.0f};
 constexpr float Pi = 3.14159265f;
 // Glow of bright light: four blurred copies of the scene. Target size divisor, blur sigma in 1080p pixels, weight.
 struct GlowLevel { int scale; float sigma, weight; };
@@ -146,18 +151,22 @@ bool Renderer::Init(const std::string& dataFolder)
   Release();
   m_error.clear();
   glGetIntegerv(GL_FRAMEBUFFER_BINDING, &m_screen);
-  std::vector<unsigned char> stars, sky, noise, atlas, planet, rings, moon;
+  std::vector<unsigned char> stars, sky, noise, atlas, planet, rings, moon, clouds, column;
   unsigned starHeader[3] = {baked::Stars, 7, 0}, skyHeader[3] = {baked::Face, baked::Face, 3};
   unsigned noiseHeader[3] = {baked::NoiseWidth, baked::NoiseHeight, 1}, atlasHeader[3] = {baked::AtlasWidth, baked::AtlasHeight, 1};
   unsigned planetHeader[3] = {baked::PlanetWidth, baked::PlanetHeight, 3}, ringHeader[3] = {baked::RingCount, 1, 4};
   unsigned moonHeader[3] = {baked::MoonWidth, baked::MoonHeight, 3};
+  unsigned cloudHeader[3] = {baked::CloudSize, baked::CloudSize, 3}, columnHeader[3] = {baked::NebulaSize, baked::NebulaSize, 1};
+  const size_t cloudCells = static_cast<size_t>(baked::CloudSize) * baked::CloudSize * baked::CloudSize;
+  const size_t columnCells = static_cast<size_t>(baked::NebulaSize) * baked::NebulaSize * baked::NebulaSize;
   if (!Load(dataFolder + "stars.bin", starHeader, stars, static_cast<size_t>(baked::Stars) * 7 * sizeof(float))
       || !Load(dataFolder + "sky.bin", skyHeader, sky, static_cast<size_t>(6) * baked::Face * baked::Face * 3)
       || !Load(dataFolder + "noise.bin", noiseHeader, noise, static_cast<size_t>(baked::NoiseWidth) * baked::NoiseHeight)
       || !Load(dataFolder + "glyphs.bin", atlasHeader, atlas, static_cast<size_t>(baked::AtlasWidth) * baked::AtlasHeight)
       || !Load(dataFolder + "planet.bin", planetHeader, planet, static_cast<size_t>(baked::PlanetWidth) * baked::PlanetHeight * 3)
       || !Load(dataFolder + "rings.bin", ringHeader, rings, static_cast<size_t>(baked::RingCount) * 4)
-      || !Load(dataFolder + "moon.bin", moonHeader, moon, static_cast<size_t>(baked::MoonWidth) * baked::MoonHeight * 3))
+      || !Load(dataFolder + "moon.bin", moonHeader, moon, static_cast<size_t>(baked::MoonWidth) * baked::MoonHeight * 3)
+      || !Load(dataFolder + "clouds.bin", cloudHeader, clouds, cloudCells * 3) || !Load(dataFolder + "nebula.bin", columnHeader, column, columnCells))
     return false;
   m_sky = Program(shader::ScreenVert, shader::LensSkyFrag);
   m_field = Program(shader::FieldVert, shader::PointsFrag);
@@ -165,6 +174,8 @@ bool Renderer::Init(const std::string& dataFolder)
   m_disk = Program(shader::ScreenVert, shader::LensDiskFrag);
   m_beam = Program(shader::ScreenVert, shader::BeamFrag);
   m_globe = Program(shader::ScreenVert, shader::PlanetFrag);
+  m_nebula = Program(shader::ScreenVert, shader::NebulaFrag);
+  m_copy = Program(shader::ScreenVert, shader::CopyFrag);
   m_blur = Program(shader::ScreenVert, shader::BlurFrag);
   m_tone = Program(shader::ScreenVert, shader::ToneFrag);
   m_pack = Program(shader::ScreenVert, shader::PackFrag);
@@ -203,6 +214,21 @@ bool Renderer::Init(const std::string& dataFolder)
   m_planetMap = Texture2D(GL_RGB8, baked::PlanetWidth, baked::PlanetHeight, GL_RGB, GL_UNSIGNED_BYTE, planet.data(), true, true);
   m_ringMap = Texture2D(GL_RGBA8, baked::RingCount, 1, GL_RGBA, GL_UNSIGNED_BYTE, rings.data(), true, false);
   m_moonMap = Texture2D(GL_RGB8, baked::MoonWidth, baked::MoonHeight, GL_RGB, GL_UNSIGNED_BYTE, moon.data(), true, true);
+  // The volumes of the nebula: the cloud noise tiles, the gas column ends at the cube.
+  const auto volume = [](int internal, int size, unsigned format, const void* data, bool repeat)
+  {
+    unsigned texture = 0;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_3D, texture);
+    glTexImage3D(GL_TEXTURE_3D, 0, internal, size, size, size, 0, format, GL_UNSIGNED_BYTE, data);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    for (GLenum axis : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R}) glTexParameteri(GL_TEXTURE_3D, axis, repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+    return texture;
+  };
+  m_clouds = volume(GL_RGB8, baked::CloudSize, GL_RGB, clouds.data(), true);
+  m_column = volume(GL_R8, baked::NebulaSize, GL_RED, column.data(), false);
+  glBindTexture(GL_TEXTURE_3D, 0);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
   m_bend = Texture2D(GL_R32F, BendCount, 1, GL_RED, GL_FLOAT, nullptr, false, false);
   m_images = Texture2D(GL_RGBA32F, ImageCount, 2, GL_RGBA, GL_FLOAT, nullptr, false, false);
@@ -226,9 +252,9 @@ bool Renderer::Init(const std::string& dataFolder)
 void Renderer::Release()
 {
   const unsigned buffers[] = {m_quadBuffer, m_starBuffer, m_bodyBuffer, m_textBuffer, m_reads[0], m_reads[1]};
-  const unsigned textures[] = {m_cube, m_noise, m_atlas, m_bend, m_images, m_orbit, m_planetMap, m_ringMap, m_moonMap};
+  const unsigned textures[] = {m_cube, m_noise, m_atlas, m_bend, m_images, m_orbit, m_planetMap, m_ringMap, m_moonMap, m_clouds, m_column};
   glDeleteBuffers(6, buffers);
-  glDeleteTextures(9, textures);
+  glDeleteTextures(11, textures);
   m_uniforms.clear();
   const auto drop = [](Target& target)
   {
@@ -236,16 +262,16 @@ void Renderer::Release()
     if (target.texture) glDeleteTextures(1, &target.texture);
     target = Target{};
   };
-  drop(m_scene), drop(m_meter), drop(m_packed);
+  drop(m_scene), drop(m_half), drop(m_meter), drop(m_packed);
   for (auto& level : m_glow)
     for (Target& target : level) drop(target);
-  for (unsigned* program : {&m_sky, &m_field, &m_points, &m_disk, &m_beam, &m_globe, &m_blur, &m_tone, &m_pack, &m_glyph})
+  for (unsigned* program : {&m_sky, &m_field, &m_points, &m_disk, &m_beam, &m_globe, &m_nebula, &m_copy, &m_blur, &m_tone, &m_pack, &m_glyph})
   {
     if (*program) glDeleteProgram(*program);
     *program = 0;
   }
   m_quadBuffer = m_starBuffer = m_bodyBuffer = m_textBuffer = m_reads[0] = m_reads[1] = 0;
-  m_cube = m_noise = m_atlas = m_bend = m_images = m_orbit = m_planetMap = m_ringMap = m_moonMap = 0;
+  m_cube = m_noise = m_atlas = m_bend = m_images = m_orbit = m_planetMap = m_ringMap = m_moonMap = m_clouds = m_column = 0;
   m_tableRadius = m_tableSpeed = 0;
   m_exposure = 1, m_mean = 0, m_frames = 0;
   m_ready = false;
@@ -291,6 +317,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   if (sceneWidth != m_scene.width || sceneHeight != m_scene.height)
   {
     bool complete = Float(m_scene, sceneWidth, sceneHeight, true);
+    complete = Float(m_half, std::max(sceneWidth / 2, 1), std::max(sceneHeight / 2, 1), false) && complete;
     for (int level = 0; level < 4; ++level)
       for (Target& target : m_glow[level])
         complete = Float(target, std::max(sceneWidth / Glow[level].scale, 1), std::max(sceneHeight / Glow[level].scale, 1), false) && complete;
@@ -479,7 +506,41 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     glDisable(GL_SCISSOR_TEST);
   }
 
-  // 7. Point lights: the story bodies, bent by the hole, and free lights.
+  // 7. The nebula: marched at half the size of the scene, where the soft gas loses nothing, then laid over the scene.
+  const NebulaView& nebula = frame.nebula;
+  if (nebula.share > 0)
+  {
+    glBindFramebuffer(GL_FRAMEBUFFER, m_half.buffer);
+    glViewport(0, 0, m_half.width, m_half.height);
+    glDisable(GL_BLEND);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    looking(m_nebula);
+    vec3(m_nebula, "uEye", nebula.eye);
+    // Column-major: nebula direction = (x, y, z) . sky direction
+    const float turn[9] = {nebula.x.x, nebula.y.x, nebula.z.x, nebula.x.y, nebula.y.y, nebula.z.y, nebula.x.z, nebula.y.z, nebula.z.z};
+    glUniformMatrix3fv(At(m_nebula, "uTurn"), 1, GL_FALSE, turn);
+    glUniform4f(At(m_nebula, "uStar"), baked::NebulaStar[0], baked::NebulaStar[1], baked::NebulaStar[2], NebulaPower);
+    glUniform4f(At(m_nebula, "uLook"), NebulaGain * frame.fade * nebula.share, NebulaDust, baked::NebulaSeed, NebulaSteps);
+    glUniformMatrix3fv(At(m_nebula, "uPalette"), 1, GL_FALSE, NebulaPalette);
+    glUniform3fv(At(m_nebula, "uShine"), 1, NebulaShine);
+    glUniform2f(At(m_nebula, "uCube"), baked::NebulaHalf, baked::ColumnMax);
+    Bind(At(m_nebula, "uVolume"), 0, GL_TEXTURE_3D, m_clouds);
+    Bind(At(m_nebula, "uColumn"), 1, GL_TEXTURE_3D, m_column);
+    Quad();
+    glBindTexture(GL_TEXTURE_3D, 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_3D, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_scene.buffer);
+    glViewport(0, 0, sceneWidth, sceneHeight);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glUseProgram(m_copy);
+    Bind(At(m_copy, "uSource"), 0, GL_TEXTURE_2D, m_half.texture);
+    Quad();
+  }
+
+  // 8. Point lights: the story bodies, bent by the hole, and free lights.
   if (frame.pointCount > 0)
   {
     glBlendFunc(GL_ONE, GL_ONE);
@@ -496,7 +557,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     glDisableVertexAttribArray(2);
   }
 
-  // 8. Glow: blurred copies of the scene at four sizes, read from the smaller levels of the scene.
+  // 9. Glow: blurred copies of the scene at four sizes, read from the smaller levels of the scene.
   glDisable(GL_BLEND);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, m_scene.texture);
@@ -519,7 +580,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     Quad();
   }
 
-  // 9. The light meter: the mean display light of this frame, for the exposure two frames from now.
+  // 10. The light meter: the mean display light of this frame, for the exposure two frames from now.
   glUseProgram(m_tone);
   Bind(At(m_tone, "uScene"), 0, GL_TEXTURE_2D, m_scene.texture);
   const char* const glowNames[4] = {"uGlow0", "uGlow1", "uGlow2", "uGlow3"};
@@ -539,7 +600,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
   glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
 
-  // 10. Glow, exposure and display curve, scaled to the screen.
+  // 11. Glow, exposure and display curve, scaled to the screen.
   glBindFramebuffer(GL_FRAMEBUFFER, m_screen);
   glViewport(x, y, width, height);
   glUseProgram(m_tone);
@@ -547,7 +608,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   glUniform3f(At(m_tone, "uTone"), m_exposure, 0, 0);
   Quad();
 
-  // 11. Clock and date.
+  // 12. Clock and date.
   glEnable(GL_BLEND);
   if (!clock.hours.empty())
   {

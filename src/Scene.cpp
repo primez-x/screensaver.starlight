@@ -38,17 +38,16 @@ const DiskFrame& Disk()
   return frame;
 }
 Vec3 ToSky(const Vec3& place) { return Disk().node * place.x + Disk().normal * place.y + Disk().side * place.z; }
-// ---- The ringed planet.
-const Stop& Planet()
+// The first stop of the path at an object of that kind.
+const Stop& StopOf(Object object)
 {
-  static const int index = []
-  {
-    int stop = 0;
-    while (StopAt(stop).object != Object::Planet) ++stop;
-    return stop;
-  }();
+  int index = 0;
+  while (index + 1 < StopCount && StopAt(index).object != object) ++index;
   return StopAt(index);
 }
+
+// ---- The ringed planet.
+const Stop& Planet() { return StopOf(Object::Planet); }
 constexpr double SunAngle = 4.855e-4;                 // angular radius of the Sun from the planet
 // Light of a globe as one point: a white Lambert globe of 1 pixel radius, lit and seen from one side, has the
 // light of 2 / 3 of a flat disc. The spread of a point holds 1.635 square pixels of the peak light.
@@ -57,6 +56,14 @@ constexpr float PointShare = 2.0f / 3 * Pi / 1.635f;
 // disc. Measured from the disc pass at the phase angle of the leave, 52 degrees. A moon takes the mean of the moon map.
 constexpr std::array<float, 3> PlanetPoint{0.725f, 0.632f, 0.453f};
 constexpr float MoonAlbedo = 0.52f;
+
+// ---- The nebula. The stars of the star group in the frame of the cloud: place in nebula radii, then the light
+// from 1 radius away.
+constexpr float GroupStars[NebulaStars][4] = {
+  {-0.0108f, -0.0668f, 0.0124f, 90}, {0.0377f, -0.1009f, 0.0534f, 50}, {0.0165f, 0.0113f, 0.0935f, 30}, {0.0987f, 0.0069f, 0.0581f, 18},
+  {0.0801f, 0.0327f, 0.0371f, 12}, {0.0714f, -0.0215f, 0.1104f, 9}, {0.0207f, -0.0306f, 0.0727f, 7}};
+constexpr float GroupGlow[3] = {10, 8, 6};            // soft glow round the three brightest stars, in pixels
+const Vec3 GroupColour{0.72f, 0.82f, 1.0f};           // hot blue stars
 
 // The light of the whole disk as one point, for a far camera: peak light times the square of the radius, by the sine
 // of the view angle over the disk plane. Measured from the disk pass between 1000 and 4000 hole masses.
@@ -476,6 +483,27 @@ Frame Scene::At(double seconds) const
     for (int i = 0; i < count; ++i) view.globes[i] = bodies[i].globe;
     view.count = count;
   }
+  // ---- The nebula and the stars of the star group, wherever the camera is near enough.
+  {
+    const Stop& nebula = StopOf(Object::Nebula);
+    const Vec3d fromCentre = (pose.eye - nebula.place) * (1 / nebula.unit), across = Cross(nebula.axis, nebula.node);
+    const float share = 1 - Smooth(NebulaNear, NebulaFar, static_cast<float>(Length(fromCentre)));
+    if (share > 0)
+    {
+      NebulaView& view = frame.nebula;
+      view.x = Narrow(nebula.node), view.y = Narrow(across), view.z = Narrow(nebula.axis);
+      view.eye = {static_cast<float>(Dot(fromCentre, nebula.node)), static_cast<float>(Dot(fromCentre, across)), static_cast<float>(Dot(fromCentre, nebula.axis))};
+      view.share = share;
+      for (int n = 0; n < NebulaStars; ++n)
+      {
+        const Vec3 away = view.x * (GroupStars[n][0] - view.eye.x) + view.y * (GroupStars[n][1] - view.eye.y) + view.z * (GroupStars[n][2] - view.eye.z);
+        const float light = std::min(GroupStars[n][3] / Dot(away, away), PointCap) * share;
+        free(Unit(away), GroupColour * light, 0);
+        if (n < 3) free(Unit(away), GroupColour * (0.004f * light), GroupGlow[n]);
+      }
+    }
+  }
+
   // No hole far from the hole or at another object.
   if (StopAt(pose.stop).object != Object::Hole || pose.range >= HoleFar) return frame;
 

@@ -10,6 +10,11 @@ inline constexpr float NoiseGain = 8.0f, SkyMax = 0.32f;
 inline constexpr int Face = 1024, Stars = 98653;
 inline constexpr int PlanetWidth = 2048, PlanetHeight = 1024, RingCount = 4096, MoonWidth = 1024, MoonHeight = 512;
 inline constexpr float PlanetPolar = 0.902f, RingInner = 1.20f, RingOuter = 2.36f;   // planet radii
+inline constexpr int CloudSize = 128, NebulaSize = 128;
+// The nebula, in nebula radii: half size of the column cube, place of the star group, offset into the cloud noise,
+// and the gas column of column texel 255.
+inline constexpr float NebulaHalf = 1.08f, NebulaStar[3] = {0.05f, -0.02f, 0.06f};
+inline constexpr float NebulaSeed = 0.0f, ColumnMax = 1.0f;
 // Optical depth of the rings in even steps from RingInner to RingOuter.
 inline constexpr float RingDepth[256] = {
   0.0000f, 0.0000f, 0.0000f, 0.0000f, 0.0000f, 0.0000f, 0.0000f, 0.0000f, 0.0051f, 0.0681f, 0.0832f, 0.0849f, 0.0547f, 0.1148f, 0.2342f, 0.0694f,

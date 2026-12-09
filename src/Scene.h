@@ -145,12 +145,25 @@ inline constexpr std::array<float, 3> SunColour{1.0f, 0.96f, 0.90f};
 // the globe hides the Sun, and the rings dim the Sun.
 float SunShare(const Vec3d& camera);
 
+// ---- The nebula: a cloud of gas round a group of hot stars, at the place of the Orion Nebula.
+struct NebulaView
+{
+  Vec3 eye;                      // camera place from the centre of the cloud, in nebula radii, in the frame of the cloud
+  Vec3 x, y, z;                  // the frame of the cloud in sky coordinates: unit vectors, right-handed
+  float share = 0;               // 0: no nebula in the frame; 1: the cloud at full light
+};
+// The cloud shows at full light inside NebulaNear radii and is gone beyond NebulaFar: on the flights the cloud fades
+// in and out while the cloud is a small patch. NebulaStars stars of the star group show with the cloud.
+inline constexpr float NebulaNear = 25, NebulaFar = 42;
+inline constexpr int NebulaStars = 7;
+
 struct Frame
 {
   Vec3 right, up, forward;       // camera axes in sky (ICRS) coordinates; right = forward cross up
   Vec3 eye;                      // camera place in parsecs, the Sun at the origin
   HoleView hole;
   PlanetView planet;
+  NebulaView nebula;
   std::array<Point, MaxBodies> points;   // story bodies as seen from the camera, and free lights
   int pointCount = 0;
   float sky = 1, stars = 1;      // gain of the sky map and of the star field

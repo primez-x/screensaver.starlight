@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bake the Starlight screensaver data: the real sky, the disk gas, the ringed planet and the clock glyphs.
+"""Bake the Starlight screensaver data: the real sky, the disk gas, the ringed planet, the nebula and the clock glyphs.
 
 Offline development tool (NumPy, Pillow, OpenEXR). The output under
 ``resources/data`` and ``src/Baked.h`` is committed, so a build needs no Python.
@@ -43,6 +43,12 @@ RINGS = 4096                           # samples of the ring profile
 RING_IN, RING_OUT = 1.20, 2.36         # ends of the ring profile in planet radii
 RING_DEPTH = 256                       # samples of the ring depth in Baked.h, for the light of the star behind the rings
 MOON = (1024, 512)                     # surface map of a moon
+CLOUDS = 128                           # samples per edge of the tiling cloud noise of the nebula
+NEBULA = 128                           # samples per edge of the gas column of the nebula
+NEBULA_HALF = 1.08                     # half size of the column cube in nebula radii
+NEBULA_STAR = (0.05, -0.02, 0.06)      # place of the star group in nebula radii
+NEBULA_SEED = 0.0                      # offset into the cloud noise
+COLUMN_MAX = 1.0                       # gas column of column texel 255, on a square-root scale
 FAR_STAR = 1500.0                      # parsecs: the place of a star without a usable distance
 MONTHS = ("JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY",
           "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER")
@@ -237,6 +243,75 @@ def coded(values):
     return np.clip(np.round(np.sqrt(np.clip(values, 0, 1)) * 255), 0, 255).astype(np.uint8)
 
 
+# ------------------------------------------------------------------ nebula
+
+def cloud_volume(seed=3, beta=3.7):
+    """Three channels of tiling 3D cloud noise in 0..1 (mean 0.5), from a power-law spectrum."""
+    size = CLOUDS
+    rng = np.random.default_rng(seed)
+    k = np.fft.fftfreq(size) * size
+    kk = np.sqrt(k[:, None, None] ** 2 + k[None, :, None] ** 2 + k[None, None, :] ** 2)
+    amplitude = np.where(kk >= 1, np.power(np.maximum(kk, 1), -beta / 2), 0)
+    out = np.zeros((size, size, size, 3), np.float32)
+    for channel in range(3):
+        field = np.fft.ifftn(amplitude * np.exp(2j * math.pi * rng.random((size, size, size)))).real
+        field = field / field.std()
+        out[..., channel] = np.clip(.5 + field / 5.2, 0, 1)
+    return out
+
+
+def sample3(volume, q):
+    """The tiling cloud noise at texture coordinates ``q`` (N x 3: x, y, z), blended from the 8 nearest samples.
+
+    The same values as a GL texture with repeat and linear filter; the volume is indexed [z, y, x].
+    """
+    size = volume.shape[0]
+    x = q * size - .5
+    low = np.floor(x).astype(np.int64)
+    f = (x - low).astype(np.float32)
+    high = (low + 1) % size
+    low %= size
+    out = np.zeros((len(q), volume.shape[3]), np.float32)
+    for iz, wz in ((low[:, 2], 1 - f[:, 2]), (high[:, 2], f[:, 2])):
+        for iy, wy in ((low[:, 1], 1 - f[:, 1]), (high[:, 1], f[:, 1])):
+            for ix, wx in ((low[:, 0], 1 - f[:, 0]), (high[:, 0], f[:, 0])):
+                out += (wz * wy * wx)[:, None] * volume[iz, iy, ix]
+    return out
+
+
+def smoothstep(low, high, value):
+    t = np.clip((value - low) / (high - low), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def nebula_density(volume, p):
+    """Gas density of the nebula at ``p`` (N x 3, nebula radii) without the fine filaments: ``density(p, false)`` of nebula.glsl."""
+    q = p + NEBULA_SEED
+    q2 = q + .95 * (sample3(volume, q * .19) - .5)
+    shape = (.56 * sample3(volume, q2 * .43)[:, 0] + .28 * sample3(volume, q2 * 1.19 + .37)[:, 1] - .42) * 1.19
+    r = np.linalg.norm(p * np.array((1.0, 1.18, 1.08), np.float32), axis=1)
+    body = 1 - smoothstep(.30, 1.0, r)
+    hollow = smoothstep(.07, .40, np.linalg.norm((p - np.array(NEBULA_STAR, np.float32)) * np.array((1.0, .8, 1.0), np.float32), axis=1) + .25 * shape)
+    lumpy = r * (1 + .9 * (sample3(volume, q * .27 + .19)[:, 1] - .5))
+    d = shape * 5.2 + body * 1.5 - .95 - 2.4 * smoothstep(.50, .95, lumpy) - 3.0 * smoothstep(.80, 1.0, r)
+    clump = smoothstep(.52, .66, sample3(volume, q * .33 + .71)[:, 2])
+    return np.clip(d, 0, 1.5) * (1 + 2.6 * clump) * hollow * (1 - smoothstep(.95, 1.05, r))
+
+
+def nebula_column(volume):
+    """Gas column from each place of the column cube to the star group: the ultraviolet light of the stars dims along that line."""
+    span = ((np.arange(NEBULA, dtype=np.float32) + .5) / NEBULA * 2 - 1) * NEBULA_HALF
+    star = np.array(NEBULA_STAR, np.float32)
+    out = np.zeros((NEBULA, NEBULA, NEBULA), np.float32)
+    for iz, z in enumerate(span):                                 # one slice at a time keeps the memory small
+        y, x = np.meshgrid(span, span, indexing="ij")
+        p = np.stack([x.ravel(), y.ravel(), np.full(x.size, z, np.float32)], -1)
+        to_star = star - p
+        column = sum(nebula_density(volume, p + to_star * ((j + .5) / 5)) for j in range(5))
+        out[iz] = (column * np.linalg.norm(to_star, axis=1) / 5).reshape(NEBULA, NEBULA)
+    return out
+
+
 # ------------------------------------------------------------------ clock glyphs
 
 def glyphs():
@@ -281,6 +356,11 @@ inline constexpr float NoiseGain = {NOISE_GAIN:.1f}f, SkyMax = {SKY_MAX:.2f}f;
 inline constexpr int Face = {FACE}, Stars = {star_count};
 inline constexpr int PlanetWidth = {PLANET[0]}, PlanetHeight = {PLANET[1]}, RingCount = {RINGS}, MoonWidth = {MOON[0]}, MoonHeight = {MOON[1]};
 inline constexpr float PlanetPolar = {PLANET_POLAR:.3f}f, RingInner = {RING_IN:.2f}f, RingOuter = {RING_OUT:.2f}f;   // planet radii
+inline constexpr int CloudSize = {CLOUDS}, NebulaSize = {NEBULA};
+// The nebula, in nebula radii: half size of the column cube, place of the star group, offset into the cloud noise,
+// and the gas column of column texel 255.
+inline constexpr float NebulaHalf = {NEBULA_HALF:.2f}f, NebulaStar[3] = {{{NEBULA_STAR[0]:.2f}f, {NEBULA_STAR[1]:.2f}f, {NEBULA_STAR[2]:.2f}f}};
+inline constexpr float NebulaSeed = {NEBULA_SEED:.1f}f, ColumnMax = {COLUMN_MAX:.1f}f;
 // Optical depth of the rings in even steps from RingInner to RingOuter.
 inline constexpr float RingDepth[{RING_DEPTH}] = {{
 {depth_rows}
@@ -300,7 +380,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cosmos", type=Path, default=ROOT.parent / "skin.starlight/tools")
     parser.add_argument("--data", type=Path, required=True)
-    parser.add_argument("--only", nargs="*", default=[], help="stars, sky, gas, planet, glyphs")
+    parser.add_argument("--only", nargs="*", default=[], help="stars, sky, gas, planet, nebula, glyphs")
     args = parser.parse_args()
     sys.path.insert(0, str(args.cosmos))
     import render_cosmos as rc
@@ -321,6 +401,11 @@ def main():
         write("planet.bin", (PLANET[0], PLANET[1], 3), coded(giant_surface(rc)))
         write("rings.bin", (RINGS, 1, 4), coded(rings))
         write("moon.bin", (MOON[0], MOON[1], 3), coded(moon_surface(rc)))
+    if wanted("nebula"):
+        volume = cloud_volume()
+        write("clouds.bin", (CLOUDS, CLOUDS, 3), np.clip(np.round(volume * 255), 0, 255).astype(np.uint8))
+        # The column comes from the bytes of the noise, as the shaders read them.
+        write("nebula.bin", (NEBULA, NEBULA, 1), coded(nebula_column(np.round(volume * 255).astype(np.float32) / 255) / COLUMN_MAX))
     (ROOT / "src").mkdir(exist_ok=True)
     (ROOT / "src/Baked.h").write_text(header(len(catalogue), cells, pad, glyph_scale, rings))
     print("stars", len(catalogue), "glyphs", len(cells))

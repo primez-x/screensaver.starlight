@@ -21,6 +21,7 @@
 //   flow turns offset weight contrast (twice) / spot azimuth radius gain size (up to 4 lines)
 //   level activity jet jetFront disk / point direction(3) lens light(3) soft / clock hours minutes day month
 //   star direction(3) light / globe centre(3) axis(3) prime(3) scale polar ringInner ringOuter haze tint(3) moon disc
+//   nebula eye(3) x(3) y(3) z(3) share
 #include "Journey.h"
 #include "Renderer.h"
 #include <EGL/egl.h>
@@ -93,6 +94,7 @@ Job ReadSpec(const std::string& path)
     }
     else if (key == "clock") in >> job.clock.hours >> job.clock.minutes >> job.clock.day >> job.clock.month;
     else if (key == "star") frame.planet.star = vec(in), in >> frame.planet.starLight;
+    else if (key == "nebula") frame.nebula.eye = vec(in), frame.nebula.x = vec(in), frame.nebula.y = vec(in), frame.nebula.z = vec(in), in >> frame.nebula.share;
     else if (key == "globe" && frame.planet.count < MaxGlobes)
     {
       Globe& globe = frame.planet.globes[frame.planet.count++];
@@ -131,6 +133,12 @@ void WriteSpec(const std::string& path, const Job& job, float exposure)
       out << ' ' << globe.scale << ' ' << globe.polar << ' ' << globe.ringInner << ' ' << globe.ringOuter << ' ' << globe.haze << ' ' << globe.tint[0] << ' '
           << globe.tint[1] << ' ' << globe.tint[2] << ' ' << globe.moon << ' ' << globe.disc << '\n';
     }
+  }
+  if (frame.nebula.share > 0)
+  {
+    out << "nebula";
+    vec(frame.nebula.eye), vec(frame.nebula.x), vec(frame.nebula.y), vec(frame.nebula.z);
+    out << ' ' << frame.nebula.share << '\n';
   }
   // Free lights show without a hole too.
   if (hole.radius <= 0)

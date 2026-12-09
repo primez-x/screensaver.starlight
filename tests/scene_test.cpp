@@ -41,6 +41,14 @@
 //  - the Sun is not at the origin, shines through the planet, or does not dim behind the rings;
 //  - the light of the Sun jumps at the planet, does not fall with the square of the distance, pops out, or still
 //    shows where every catalogue star is brighter.
+// The nebula:
+//  - the nebula is not at the place of the stop, or the cloud turns against the frame of the stop, so the views of
+//    the design round do not show;
+//  - the frame of the cloud is not orthonormal and right-handed, so the cloud shears or mirrors;
+//  - the camera flies through the gas;
+//  - the nebula pops in: the cloud shows at full light far away, or does not fade in with the distance;
+//  - a frame holds the nebula and the lens of the hole;
+//  - the stars of the star group are not at the group, shine without the nebula, or jump.
 // Exposure:
 //  - the exposure jumps in one frame, swings round the target with the delay of the light meter, or never reaches the target;
 //  - a black frame drives the exposure to infinity or to a NaN;
@@ -455,6 +463,53 @@ int main()
     }
     Check(square > 0 && faded > 0 && gone > 0, "the flight from the planet never shows the far Sun");
     Check(AtHour(scene, 1000).planet.count == 0 && pointLight(AtHour(scene, 1000), Unit(AtHour(scene, 1000).eye * -1.0f)) == 0, "the planet or the Sun shows at the hole");
+  }
+
+  // ---- the nebula
+  {
+    const Scene scene(4, deep);
+    int nebulaStop = 0;
+    while (StopAt(nebulaStop).object != Object::Nebula) ++nebulaStop;
+    const Stop& stop = StopAt(nebulaStop);
+    const double arrive = stop.keys[0].time, leave = stop.keys[stop.count - 1].time;
+    const Vec3 group{baked::NebulaStar[0], baked::NebulaStar[1], baked::NebulaStar[2]};
+    bool full = false, partly = false, absent = false, members = false;
+    float shareBefore = -1;
+    for (double hour = arrive - 150; hour < leave + 150; hour += 0.25)
+    {
+      const Frame frame = AtHour(scene, hour);
+      const Pose pose = PoseAt(hour);
+      const NebulaView& view = frame.nebula;
+      const Vec3d fromCentre = (pose.eye - stop.place) * (1 / stop.unit);       // nebula radii, sky axes
+      const double range = Length(fromCentre);
+      Check(view.share >= 0 && view.share <= 1, "the share of the nebula is out of range");
+      Check(view.share == 0 || frame.hole.radius == 0, "a frame holds the nebula and the lens of the hole");
+      // The fade with the distance: full inside NebulaNear, gone beyond NebulaFar, and no jump between frames.
+      Check((range > NebulaNear || view.share == 1) && (range < NebulaFar || view.share == 0), "the nebula does not fade with the distance");
+      if (shareBefore >= 0) Check(std::fabs(view.share - shareBefore) < 0.05f, "the nebula pops in");
+      shareBefore = view.share;
+      full |= view.share == 1, partly |= view.share > 0 && view.share < 1, absent |= view.share == 0;
+      if (view.share == 0) continue;
+      // The frame of the cloud: x on the node line of the stop, z on the axis, right-handed.
+      Check(Near(Length(view.x), 1) && Near(Length(view.y), 1) && Near(Length(view.z), 1) && Length(Cross(view.x, view.y) - view.z) < 1e-4f,
+            "the frame of the cloud is not orthonormal and right-handed");
+      Check(Length(view.x - Narrow(stop.node)) < 1e-5f && Length(view.z - Narrow(stop.axis)) < 1e-5f, "the cloud turns against the frame of the stop");
+      const Vec3 expect{static_cast<float>(Dot(fromCentre, stop.node)), static_cast<float>(Dot(fromCentre, Cross(stop.axis, stop.node))), static_cast<float>(Dot(fromCentre, stop.axis))};
+      Check(Length(view.eye - expect) < 1e-4f * static_cast<float>(1 + range), "the nebula is not at the place of the stop");
+      Check(range > 1.5, "the camera flies through the gas");
+      // The stars of the group: free points near the direction of the group, with the light of the distance.
+      const Vec3 toGroup = Unit(view.x * (group.x - view.eye.x) + view.y * (group.y - view.eye.y) + view.z * (group.z - view.eye.z));
+      int near = 0;
+      for (int i = 0; i < frame.pointCount; ++i)
+        near += frame.points[i].lens < 0 && Dot(frame.points[i].direction, toGroup) > std::cos(0.2f / static_cast<float>(range));
+      if (view.share == 1) Check(near >= NebulaStars, "the stars of the star group are missing or not at the group");
+      members |= near >= NebulaStars;
+    }
+    Check(full && partly && absent && members, "the stop at the nebula never shows the cloud at full light, in the fade, absent, or with the stars");
+    // The key at 620 s is the view that the design round locked: eye (-1.15, 1.75, -0.35) in the frame of the cloud.
+    const Frame locked = AtHour(scene, 620);
+    Check(Length(locked.nebula.eye - Vec3{-1.15f, 1.75f, -0.35f}) < 0.03f, "the locked view of the nebula does not show at 10:20");
+    Check(AtHour(scene, 1000).nebula.share == 0 && AtHour(scene, 100).nebula.share == 0, "the nebula shows at the hole or at the planet");
   }
 
   // ---- the far hole

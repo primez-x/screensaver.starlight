@@ -34,6 +34,11 @@ const Vec3d HolePlace = FromSky(97, -24) * 140.0;
 const Vec3d PlanetPlace = FromSky(130.82, 18.16) * -4.644e-5;
 const Vec3d PlanetAxis = FromSky(40.589, 83.537);
 const Vec3d PlanetNode = Unit(PlanetPlace * -1.0 - PlanetAxis * Dot(PlanetPlace * -1.0, PlanetAxis));
+// The nebula stands at the place of the Orion Nebula. The frame turns the cloud so that the camera arrives on the
+// far view of the design round, 11 degrees over the plane of the frame.
+const Vec3d NebulaPlace = FromSky(83.82, -5.39) * 410.0;
+const Vec3d NebulaAxis = FromSky(263.820, 84.111);
+const Vec3d NebulaNode = Unit(FromSky(248.320, -5.677) - NebulaAxis * Dot(FromSky(248.320, -5.677), NebulaAxis));
 
 // ---- Keys. `Auto` marks a direction that the path sets: the first two keys of a stop face the stop before, the
 // last two keys face the stop after. A flight then runs on the line through both objects, and the camera moves
@@ -48,9 +53,11 @@ constexpr double Far = 1e5, FarPlanet = 4000, FarStar = 3000;
 constexpr Key PlanetKeys[] = {
   {0, 9.0, -17, 181, 4}, {60, 8.6, -8, 171, 6}, {115, 8.0, 5, 150, 8}, {170, 7.4, 12, 118, 6}, {230, 8.6, 6, 72, 3},
   {275, 14, Auto, Auto, 1}, {310, FarPlanet, Auto, Auto, 0}};
+// The nebula: one turn round the cloud, outside the gas. The key at 620 is the view that the design round locked.
+// The hole lies almost behind the camera at the arrival, so the turn ends where the turn began.
 constexpr Key NebulaKeys[] = {
-  {460, 5.0, Auto, Auto, 0}, {480, 3.3, Auto, Auto, 4}, {580, 2.2, 8, -40, 6}, {690, 1.9, -6, -15, 2}, {780, 2.6, 10, 5, 0},
-  {800, 3.2, Auto, Auto, 0}, {820, 5.0, Auto, Auto, 0}};
+  {460, 5.0, Auto, Auto, 0}, {480, 3.3, Auto, Auto, 4}, {560, 2.3, -4, -60, 6}, {620, 2.12, -9.5, -107.9, 8}, {690, 2.0, 4, -180, 4},
+  {750, 2.4, 10, -265, 0}, {800, 3.2, Auto, Auto, 0}, {820, 5.0, Auto, Auto, 0}};
 // Hole I: a far view, then a low orbit under the disk, with the gas, and up through the disk plane well outside the disk.
 constexpr Key HoleOneKeys[] = {
   {925, Far, Auto, Auto, 8}, {960, 430, Auto, Auto, 8}, {1040, 300, -14, -20, 10}, {1120, 200, -10, -45, 12}, {1200, 150, -7.5, -68, 10},
@@ -89,7 +96,7 @@ template <int N> Stop Make(Object object, double mark, const Vec3d& place, doubl
 }
 const Stop Stops[StopCount] = {
   Make(Object::Planet, 0, PlanetPlace, 1.9531e-9, PlanetNode, PlanetAxis, PlanetKeys),                   // the radius of Saturn
-  Make(Object::Nebula, 480, FromSky(83.82, -5.39) * 410.0, 6.0, GalaxyNode, GalaxyPole, NebulaKeys),      // the place of the Orion Nebula
+  Make(Object::Nebula, 480, NebulaPlace, 6.0, NebulaNode, NebulaAxis, NebulaKeys),                        // a cloud of 6 parsecs radius
   Make(Object::Hole, 960, HolePlace, MassParsec, DiskNode, DiskNormal, HoleOneKeys),
   Make(Object::Cluster, 1440, FromSky(56.75, 24.12) * 135.0, 3.2, GalaxyNode, GalaxyPole, ClusterKeys),   // the Pleiades
   Make(Object::Hole, 1800, HolePlace, MassParsec, DiskNode, DiskNormal, HoleTwoKeys),
