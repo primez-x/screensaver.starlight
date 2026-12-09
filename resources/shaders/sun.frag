@@ -1,9 +1,8 @@
 #version 300 es
 precision highp float;
-precision highp sampler3D;
 // A star seen from close by: bright convection cells between darker lanes, a darker and redder limb,
 // and the thin gas round the star. Lengths are star radii.
-uniform sampler3D uVolume;           // three channels of tiling cloud noise, mean 0.5
+uniform highp sampler3D uVolume;     // three channels of tiling cloud noise, mean 0.5
 uniform mat3 uCamera;
 uniform vec2 uTan;
 uniform vec3 uCentre;                // star centre from the camera
@@ -14,6 +13,7 @@ uniform vec3 uHot, uCool;            // light of the cell centres and of the lan
 uniform vec4 uOuter;                 // gain of the outer gas, fall with distance, streamer contrast, width of the soft limb
 uniform vec3 uOuterTint;
 uniform vec4 uMarks;                 // dark spot amount, bright flame amount at the limb, light gain, pixel size at the star in radii
+uniform float uShare;                // share of the star that shows: the point of the star field keeps the rest
 in vec2 vNdc;
 out vec4 fragment;
 void main()
@@ -64,5 +64,5 @@ void main()
     float flame = uMarks.y * exp(-height / max(0.005 + tongue, 1e-3)) * step(1.0, miss);
     light += (1.0 - cover) * (uOuterTint * gas + vec3(1.0, 0.22, 0.20) * flame);
   }
-  fragment = vec4(light * uMarks.z, cover);
+  fragment = vec4(light * uMarks.z, cover) * uShare;
 }

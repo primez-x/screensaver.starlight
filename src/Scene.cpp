@@ -504,6 +504,22 @@ Frame Scene::At(double seconds) const
     }
   }
 
+  // ---- The red supergiant. The disc takes over from the point of the star field, and the camera exposes for the
+  // bright disc as the design round set.
+  {
+    const Stop& star = StopOf(Object::Star);
+    const Vec3d toStar = (star.place - pose.eye) * (1 / star.unit);
+    const float disc = Smooth(GlobePoint, GlobeDisc, static_cast<float>(baked::Focal / Length(toStar)));
+    if (disc > 0)
+    {
+      frame.star.centre = Narrow(toStar);
+      frame.star.disc = disc;
+      // The cells drift slowly, and start each hour from the same pattern.
+      frame.star.drift = static_cast<float>((hour - std::floor(hour / HourSeconds) * HourSeconds) * 0.004);
+      frame.target = 0.045f + 0.005f * disc;
+    }
+  }
+
   // No hole far from the hole or at another object.
   if (StopAt(pose.stop).object != Object::Hole || pose.range >= HoleFar) return frame;
 

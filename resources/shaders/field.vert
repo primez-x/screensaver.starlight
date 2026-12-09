@@ -5,6 +5,7 @@ layout(location = 0) in vec4 aPlace;   // position in parsecs (sky axes, the Sun
 layout(location = 1) in vec3 aTint;    // linear RGB colour, largest channel 1
 uniform vec3 uEye;                     // camera place in parsecs
 uniform float uCap;                    // largest light of one star before the hole bends that light
+uniform vec2 uHide;                    // row of a star that gives way to a disc, share of that star that the disc draws
 uniform highp sampler2D uImages;       // star images by source angle. Row 0: primary (angle, gain), secondary (angle, gain); row 1: their energy gains
 // STARLIGHT_LENS
 // STARLIGHT_POINT
@@ -15,6 +16,7 @@ void main()
   float range2 = max(dot(away, away), 1e-8);
   vec3 d = away * inversesqrt(range2);
   vec3 light = aTint * min(aPlace.w * 100.0 / range2, uCap);
+  if (gl_VertexID == int(uHide.x)) light *= 1.0 - uHide.y;
   float gain = 1.0;
   if (uPass.w > 0.5)
   {

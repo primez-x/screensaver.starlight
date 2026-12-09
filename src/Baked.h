@@ -8,6 +8,9 @@ inline constexpr float DiskInner = 6.0f, DiskOuter = 32.0f;
 inline constexpr int NoiseWidth = 4096, NoiseHeight = 512;
 inline constexpr float NoiseGain = 8.0f, SkyMax = 0.32f;
 inline constexpr int Face = 1024, Stars = 98653;
+// The red supergiant that the flight visits: row in the star file, and the place of that row in parsecs.
+inline constexpr int Supergiant = 9;
+inline constexpr float SupergiantPlace[3] = {2.738009214401245f, 129.9390869140625f, 16.8961181640625f};
 inline constexpr int PlanetWidth = 2048, PlanetHeight = 1024, RingCount = 4096, MoonWidth = 1024, MoonHeight = 512;
 inline constexpr float PlanetPolar = 0.902f, RingInner = 1.20f, RingOuter = 2.36f;   // planet radii
 inline constexpr int CloudSize = 128, NebulaSize = 128;

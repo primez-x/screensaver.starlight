@@ -49,6 +49,7 @@ NEBULA_HALF = 1.08                     # half size of the column cube in nebula 
 NEBULA_STAR = (0.05, -0.02, 0.06)      # place of the star group in nebula radii
 NEBULA_SEED = 0.0                      # offset into the cloud noise
 COLUMN_MAX = 1.0                       # gas column of column texel 255, on a square-root scale
+SUPERGIANT = (88.7929, 7.4071)         # ICRS place on the sky of the red supergiant that the flight visits (Betelgeuse)
 FAR_STAR = 1500.0                      # parsecs: the place of a star without a usable distance
 MONTHS = ("JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY",
           "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER")
@@ -339,7 +340,13 @@ def glyphs():
     return np.asarray(atlas), cells, pad / scale, scale
 
 
-def header(star_count, cells, pad, glyph_scale, rings):
+def header(catalogue, cells, pad, glyph_scale, rings):
+    star_count = len(catalogue)
+    # The catalogue star of the red supergiant: the star nearest to that place on the sky.
+    ra, dec = np.radians(SUPERGIANT)
+    toward = np.array([np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)])
+    giant = int(np.argmax(catalogue[:, :3] @ toward / np.linalg.norm(catalogue[:, :3], axis=1)))
+    giant_place = ", ".join(f"{v!r}f" for v in catalogue[giant, :3].tolist())
     rows = ",\n".join(f"  {{'{c}', {s}, {x}, {y}, {w}, {h}, {a:.4f}f}}" for c, s, x, y, w, h, a in cells)
     # Mean optical depth of the rings in RING_DEPTH steps from RING_IN to RING_OUT.
     depth = (rings[:, 3] * 4).reshape(RING_DEPTH, -1).mean(axis=1)
@@ -354,6 +361,9 @@ inline constexpr float DiskInner = {R_IN:.1f}f, DiskOuter = {R_OUT:.1f}f;
 inline constexpr int NoiseWidth = {NOISE[0]}, NoiseHeight = {NOISE[1]};
 inline constexpr float NoiseGain = {NOISE_GAIN:.1f}f, SkyMax = {SKY_MAX:.2f}f;
 inline constexpr int Face = {FACE}, Stars = {star_count};
+// The red supergiant that the flight visits: row in the star file, and the place of that row in parsecs.
+inline constexpr int Supergiant = {giant};
+inline constexpr float SupergiantPlace[3] = {{{giant_place}}};
 inline constexpr int PlanetWidth = {PLANET[0]}, PlanetHeight = {PLANET[1]}, RingCount = {RINGS}, MoonWidth = {MOON[0]}, MoonHeight = {MOON[1]};
 inline constexpr float PlanetPolar = {PLANET_POLAR:.3f}f, RingInner = {RING_IN:.2f}f, RingOuter = {RING_OUT:.2f}f;   // planet radii
 inline constexpr int CloudSize = {CLOUDS}, NebulaSize = {NEBULA};
@@ -407,7 +417,7 @@ def main():
         # The column comes from the bytes of the noise, as the shaders read them.
         write("nebula.bin", (NEBULA, NEBULA, 1), coded(nebula_column(np.round(volume * 255).astype(np.float32) / 255) / COLUMN_MAX))
     (ROOT / "src").mkdir(exist_ok=True)
-    (ROOT / "src/Baked.h").write_text(header(len(catalogue), cells, pad, glyph_scale, rings))
+    (ROOT / "src/Baked.h").write_text(header(catalogue, cells, pad, glyph_scale, rings))
     print("stars", len(catalogue), "glyphs", len(cells))
 
 

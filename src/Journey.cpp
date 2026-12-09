@@ -1,4 +1,5 @@
 #include "Journey.h"
+#include "Baked.h"
 #include "Paths.h"
 #include <algorithm>
 #include <array>
@@ -80,6 +81,7 @@ constexpr Key GalaxyKeys[] = {
 constexpr Key HoleThreeKeys[] = {
   {2545, Far, Auto, Auto, 0}, {2580, 260, Auto, Auto, 0}, {2640, 160, -40, 20, -4}, {2700, 90, -25, 45, -8}, {2750, 74, -18, 65, -6},
   {2790, 90, -14, 78, -2}, {2810, 130, Auto, Auto, 0}, {2845, Far, Auto, Auto, 0}};
+// The red supergiant: in from the hole, one turn round the star with the nearest place at 5.5 radii, and back.
 constexpr Key StarKeys[] = {
   {2905, FarStar, Auto, Auto, 0}, {2940, 14, Auto, Auto, 3}, {2990, 8, -5, -110, 6}, {3040, 5.5, 5, -230, 2}, {3080, 12, Auto, Auto, 0},
   {3105, FarStar, Auto, Auto, 0}};
@@ -102,7 +104,8 @@ const Stop Stops[StopCount] = {
   Make(Object::Hole, 1800, HolePlace, MassParsec, DiskNode, DiskNormal, HoleTwoKeys),
   Make(Object::Galaxy, 2220, GalaxyCentre * 8000.0, 1000.0, GalaxyNode * -1.0, GalaxyPole, GalaxyKeys),
   Make(Object::Hole, 2580, HolePlace, MassParsec, DiskNode, DiskNormal, HoleThreeKeys),
-  Make(Object::Star, 2940, FromSky(88.7929, 7.4071) * 131.06, 1.7225e-5, GalaxyNode, GalaxyPole, StarKeys),   // Betelgeuse, 764 Sun radii
+  // The red supergiant stands at the place of the catalogue star (Betelgeuse), with 764 Sun radii.
+  Make(Object::Star, 2940, Vec3d{baked::SupergiantPlace[0], baked::SupergiantPlace[1], baked::SupergiantPlace[2]}, 1.7225e-5, GalaxyNode, GalaxyPole, StarKeys),
   Make(Object::Hole, 3210, HolePlace, MassParsec, DiskNode, DiskNormal, HoleFourKeys),
 };
 

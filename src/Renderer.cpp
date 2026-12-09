@@ -21,6 +21,13 @@ constexpr float StarCap = 70;                    // largest light of one star be
 constexpr float NebulaGain = 0.62f, NebulaDust = 16, NebulaSteps = 64, NebulaPower = 1;
 constexpr float NebulaPalette[9] = {1.0f, 0.15f, 0.20f, 0.08f, 0.72f, 0.70f, 1.0f, 0.22f, 0.10f};
 constexpr float NebulaShine[3] = {0.35f, 0.50f, 1.0f};
+// The look of the red supergiant: a few huge convection cells, a soft dark limb, gas that streams away.
+// Cell scale, heat contrast and lane width; darkening and reddening of the limb; light of the cell centres and of
+// the lanes; outer gas (gain, fall with distance, streamer contrast, width of the soft limb) and the tint of that gas.
+constexpr float GiantScale = 1.1f, GiantContrast = 1.15f, GiantLane = 0.42f, GiantLimb[2] = {0.86f, 0.7f}, GiantGain = 14;
+constexpr float GiantHot[3] = {1.0f, 0.56f, 0.20f}, GiantCool[3] = {0.50f, 0.085f, 0.02f}, GiantOuter[4] = {0.05f, 3.2f, 0.9f, 0.035f};
+constexpr float GiantTint[3] = {1.0f, 0.34f, 0.12f};
+constexpr float GiantReach = 10;                 // radii from the centre beyond which the outer gas shows as black
 constexpr float Pi = 3.14159265f;
 // Glow of bright light: four blurred copies of the scene. Target size divisor, blur sigma in 1080p pixels, weight.
 struct GlowLevel { int scale; float sigma, weight; };
@@ -176,6 +183,7 @@ bool Renderer::Init(const std::string& dataFolder)
   m_globe = Program(shader::ScreenVert, shader::PlanetFrag);
   m_nebula = Program(shader::ScreenVert, shader::NebulaFrag);
   m_copy = Program(shader::ScreenVert, shader::CopyFrag);
+  m_sun = Program(shader::ScreenVert, shader::SunFrag);
   m_blur = Program(shader::ScreenVert, shader::BlurFrag);
   m_tone = Program(shader::ScreenVert, shader::ToneFrag);
   m_pack = Program(shader::ScreenVert, shader::PackFrag);
@@ -265,7 +273,7 @@ void Renderer::Release()
   drop(m_scene), drop(m_half), drop(m_meter), drop(m_packed);
   for (auto& level : m_glow)
     for (Target& target : level) drop(target);
-  for (unsigned* program : {&m_sky, &m_field, &m_points, &m_disk, &m_beam, &m_globe, &m_nebula, &m_copy, &m_blur, &m_tone, &m_pack, &m_glyph})
+  for (unsigned* program : {&m_sky, &m_field, &m_points, &m_disk, &m_beam, &m_globe, &m_nebula, &m_copy, &m_sun, &m_blur, &m_tone, &m_pack, &m_glyph})
   {
     if (*program) glDeleteProgram(*program);
     *program = 0;
@@ -395,6 +403,31 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     Quad();
   };
   const bool disk = lens && hole.disk > 0, jet = disk && hole.jet > 0.004f;
+  // Sets the scissor box round a ball of radius `reach` at `centre` (from the camera, same units). False: the ball is
+  // not on the screen. The caller enables the scissor test.
+  const auto boxed = [&](const Vec3& centre, float reach)
+  {
+    const float focal = sceneWidth / (2 * tanX);                      // pixels of the scene target per unit of tangent
+    const float distance = std::sqrt(Dot(centre, centre));
+    const float x = Dot(centre, frame.right), y = Dot(centre, frame.up), z = Dot(centre, frame.forward);
+    int left = 0, bottom = 0, right = sceneWidth, top = sceneHeight;
+    if (z > 1.5f * reach)
+    {
+      const float sine = reach / distance, tangent = sine / std::sqrt(1 - sine * sine), offAxis = (x * x + y * y) / (z * z);
+      if (tangent * tangent * offAxis < 0.25f)
+      {
+        // A ball away from the view axis shows as an ellipse that is longer by 1 / cosine squared.
+        const float half = 1.15f * tangent * (1 + offAxis) * focal + 2, centreX = x / z * focal + sceneWidth * 0.5f, centreY = y / z * focal + sceneHeight * 0.5f;
+        left = std::clamp(static_cast<int>(std::floor(centreX - half)), 0, sceneWidth), right = std::clamp(static_cast<int>(std::ceil(centreX + half)), 0, sceneWidth);
+        bottom = std::clamp(static_cast<int>(std::floor(centreY - half)), 0, sceneHeight), top = std::clamp(static_cast<int>(std::ceil(centreY + half)), 0, sceneHeight);
+      }
+    }
+    else if (z < -reach)
+      return false;                                                   // behind the camera
+    if (right <= left || top <= bottom) return false;
+    glScissor(left, bottom, right - left, top - bottom);
+    return true;
+  };
   glEnableVertexAttribArray(0);
 
   // 1. The far sky, bent round the hole. The shadow stays clear black.
@@ -416,6 +449,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   glUseProgram(m_field);
   vec3(m_field, "uEye", frame.eye);
   glUniform1f(At(m_field, "uCap"), StarCap);
+  glUniform2f(At(m_field, "uHide"), static_cast<float>(baked::Supergiant), frame.star.disc);
   Bind(At(m_field, "uImages"), 0, GL_TEXTURE_2D, m_images);
   glEnableVertexAttribArray(1);
   glBindBuffer(GL_ARRAY_BUFFER, m_starBuffer);
@@ -470,37 +504,17 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     glUniform3fv(At(m_globe, "uSunColour"), 1, SunColour.data());
     Bind(At(m_globe, "uRings"), 1, GL_TEXTURE_2D, m_ringMap);
     glEnable(GL_SCISSOR_TEST);
-    const float focal = sceneWidth / (2 * tanX);                    // pixels of the scene target per unit of tangent
     for (int i = 0; i < planet.count; ++i)
     {
       const Globe& globe = planet.globes[i];
+      if (!boxed(globe.centre, std::max(globe.ringOuter, 1.0f) * 1.02f)) continue;
       Bind(At(m_globe, "uSurface"), 0, GL_TEXTURE_2D, globe.moon ? m_moonMap : m_planetMap);
       vec3(m_globe, "uCentre", globe.centre);
       vec3(m_globe, "uAxis", globe.axis);
       vec3(m_globe, "uPrime", globe.prime);
       glUniform4f(At(m_globe, "uShape"), globe.polar, globe.ringInner, globe.ringOuter, globe.haze);
       glUniform3fv(At(m_globe, "uTint"), 1, globe.tint.data());
-      const float distance = std::sqrt(Dot(globe.centre, globe.centre));
-      glUniform3f(At(m_globe, "uFade"), frame.fade, distance * 2 * tanX / sceneWidth, globe.disc);
-      // The box: the globe with the rings is a sphere of radius `reach` at `distance`.
-      const float reach = std::max(globe.ringOuter, 1.0f) * 1.02f;
-      const float x = Dot(globe.centre, frame.right), y = Dot(globe.centre, frame.up), z = Dot(globe.centre, frame.forward);
-      int left = 0, bottom = 0, right = sceneWidth, top = sceneHeight;
-      if (z > 1.5f * reach)
-      {
-        const float sine = reach / distance, tangent = sine / std::sqrt(1 - sine * sine), offAxis = (x * x + y * y) / (z * z);
-        if (tangent * tangent * offAxis < 0.25f)
-        {
-          // A sphere away from the view axis shows as an ellipse that is longer by 1 / cosine squared.
-          const float half = 1.15f * tangent * (1 + offAxis) * focal + 2, centreX = x / z * focal + sceneWidth * 0.5f, centreY = y / z * focal + sceneHeight * 0.5f;
-          left = std::clamp(static_cast<int>(std::floor(centreX - half)), 0, sceneWidth), right = std::clamp(static_cast<int>(std::ceil(centreX + half)), 0, sceneWidth);
-          bottom = std::clamp(static_cast<int>(std::floor(centreY - half)), 0, sceneHeight), top = std::clamp(static_cast<int>(std::ceil(centreY + half)), 0, sceneHeight);
-        }
-      }
-      else if (z < -reach)
-        right = top = 0;                                              // behind the camera
-      if (right <= left || top <= bottom) continue;
-      glScissor(left, bottom, right - left, top - bottom);
+      glUniform3f(At(m_globe, "uFade"), frame.fade, std::sqrt(Dot(globe.centre, globe.centre)) * 2 * tanX / sceneWidth, globe.disc);
       Quad();
     }
     glDisable(GL_SCISSOR_TEST);
@@ -540,7 +554,32 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     Quad();
   }
 
-  // 8. Point lights: the story bodies, bent by the hole, and free lights.
+  // 8. The close star: the disc and the gas round the disc.
+  const StarView& star = frame.star;
+  if (star.disc > 0 && boxed(star.centre, GiantReach))
+  {
+    glEnable(GL_SCISSOR_TEST);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    looking(m_sun);
+    vec3(m_sun, "uCentre", star.centre);
+    const float still[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    glUniformMatrix3fv(At(m_sun, "uSpin"), 1, GL_FALSE, still);
+    glUniform4f(At(m_sun, "uSurface"), GiantScale, GiantContrast, GiantLane, star.drift);
+    glUniform2fv(At(m_sun, "uLimb"), 1, GiantLimb);
+    glUniform3fv(At(m_sun, "uHot"), 1, GiantHot);
+    glUniform3fv(At(m_sun, "uCool"), 1, GiantCool);
+    glUniform4fv(At(m_sun, "uOuter"), 1, GiantOuter);
+    glUniform3fv(At(m_sun, "uOuterTint"), 1, GiantTint);
+    const float distance = std::sqrt(Dot(star.centre, star.centre));
+    glUniform4f(At(m_sun, "uMarks"), 0, 0, GiantGain * frame.fade, distance * 2 * tanX / sceneWidth);
+    glUniform1f(At(m_sun, "uShare"), star.disc);
+    Bind(At(m_sun, "uVolume"), 0, GL_TEXTURE_3D, m_clouds);
+    Quad();
+    glBindTexture(GL_TEXTURE_3D, 0);
+    glDisable(GL_SCISSOR_TEST);
+  }
+
+  // 9. Point lights: the story bodies, bent by the hole, and free lights.
   if (frame.pointCount > 0)
   {
     glBlendFunc(GL_ONE, GL_ONE);
@@ -557,7 +596,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     glDisableVertexAttribArray(2);
   }
 
-  // 9. Glow: blurred copies of the scene at four sizes, read from the smaller levels of the scene.
+  // 10. Glow: blurred copies of the scene at four sizes, read from the smaller levels of the scene.
   glDisable(GL_BLEND);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, m_scene.texture);
@@ -580,7 +619,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     Quad();
   }
 
-  // 10. The light meter: the mean display light of this frame, for the exposure two frames from now.
+  // 11. The light meter: the mean display light of this frame, for the exposure two frames from now.
   glUseProgram(m_tone);
   Bind(At(m_tone, "uScene"), 0, GL_TEXTURE_2D, m_scene.texture);
   const char* const glowNames[4] = {"uGlow0", "uGlow1", "uGlow2", "uGlow3"};
@@ -600,7 +639,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
   glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
 
-  // 11. Glow, exposure and display curve, scaled to the screen.
+  // 12. Glow, exposure and display curve, scaled to the screen.
   glBindFramebuffer(GL_FRAMEBUFFER, m_screen);
   glViewport(x, y, width, height);
   glUseProgram(m_tone);
@@ -608,7 +647,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   glUniform3f(At(m_tone, "uTone"), m_exposure, 0, 0);
   Quad();
 
-  // 12. Clock and date.
+  // 13. Clock and date.
   glEnable(GL_BLEND);
   if (!clock.hours.empty())
   {

@@ -49,6 +49,13 @@
 //  - the nebula pops in: the cloud shows at full light far away, or does not fade in with the distance;
 //  - a frame holds the nebula and the lens of the hole;
 //  - the stars of the star group are not at the group, shine without the nebula, or jump.
+// The red supergiant:
+//  - the stop is not at the catalogue star, so the star shows twice or jumps when the disc takes over;
+//  - the disc is not at the place of the stop, pops in, or shows at another stop;
+//  - the disc share does not follow the size on the screen, so the point of the star field and the disc do not
+//    share the light;
+//  - the camera flies into the star;
+//  - the camera does not expose for the bright star as the design round set (5% mean light).
 // Exposure:
 //  - the exposure jumps in one frame, swings round the target with the delay of the light meter, or never reaches the target;
 //  - a black frame drives the exposure to infinity or to a NaN;
@@ -510,6 +517,41 @@ int main()
     const Frame locked = AtHour(scene, 620);
     Check(Length(locked.nebula.eye - Vec3{-1.15f, 1.75f, -0.35f}) < 0.03f, "the locked view of the nebula does not show at 10:20");
     Check(AtHour(scene, 1000).nebula.share == 0 && AtHour(scene, 100).nebula.share == 0, "the nebula shows at the hole or at the planet");
+  }
+
+  // ---- the red supergiant
+  {
+    const Scene scene(6, deep);
+    int starStop = 0;
+    while (StopAt(starStop).object != Object::Star) ++starStop;
+    const Stop& stop = StopAt(starStop);
+    Check(Length(stop.place - Vec3d{baked::SupergiantPlace[0], baked::SupergiantPlace[1], baked::SupergiantPlace[2]}) < 1e-9, "the stop of the red supergiant is not at the catalogue star");
+    const double arrive = stop.keys[0].time, leave = stop.keys[stop.count - 1].time;
+    bool whole = false, part = false, none = false;
+    float before = -1;
+    for (double hour = arrive - 40; hour < leave + 40; hour += 0.25)
+    {
+      const Frame frame = AtHour(scene, hour);
+      const Pose pose = PoseAt(hour);
+      const StarView& view = frame.star;
+      const Vec3d toStar = (stop.place - pose.eye) * (1 / stop.unit);
+      const double range = Length(toStar);
+      const float pixels = static_cast<float>(baked::Focal / range);
+      Check(Near(view.disc, std::clamp((pixels - GlobePoint) / (GlobeDisc - GlobePoint), 0.0f, 1.0f), 0.3f) && (pixels < GlobeDisc || view.disc == 1)
+            && (pixels > GlobePoint || view.disc == 0), "the disc of the star does not follow the size on the screen");
+      // The change from the point to the disc takes most of a second or more, also on the fast way in.
+      if (before >= 0) Check(std::fabs(view.disc - before) < 0.3f, "the disc of the star pops in");
+      before = view.disc;
+      whole |= view.disc == 1, part |= view.disc > 0 && view.disc < 1, none |= view.disc == 0;
+      Check(frame.target >= 0.045f && frame.target <= 0.05f && (view.disc < 1 || frame.target == 0.05f) && (view.disc > 0 || frame.target == 0.045f),
+            "the camera does not expose for the bright star");
+      if (view.disc == 0) continue;
+      Check(Length(view.centre - Narrow(toStar)) < 1e-4f * static_cast<float>(range), "the disc of the star is not at the place of the stop");
+      Check(range > 3, "the camera flies into the star");
+      Check(frame.hole.radius == 0 && frame.planet.count == 0, "the disc of the star shows with the hole or the planet");
+    }
+    Check(whole && part && none, "the stop at the star never shows the whole disc, the change from the point, or the point alone");
+    Check(AtHour(scene, 1000).star.disc == 0 && AtHour(scene, 100).star.disc == 0 && AtHour(scene, 3300).star.disc == 0, "the disc of the star shows at another stop");
   }
 
   // ---- the far hole

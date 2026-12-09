@@ -157,6 +157,15 @@ struct NebulaView
 inline constexpr float NebulaNear = 25, NebulaFar = 42;
 inline constexpr int NebulaStars = 7;
 
+// ---- The red supergiant: a star of the catalogue that the flight visits (Betelgeuse). From far away the star is a
+// point of the star field. Near the star a disc takes over, by the same sizes as a globe.
+struct StarView
+{
+  Vec3 centre;                   // from the camera to the centre of the star, in star radii
+  float drift = 0;               // slow drift of the convection cells
+  float disc = 0;                // share of the star that draws as a disc; the point of the star field keeps the rest
+};
+
 struct Frame
 {
   Vec3 right, up, forward;       // camera axes in sky (ICRS) coordinates; right = forward cross up
@@ -164,6 +173,7 @@ struct Frame
   HoleView hole;
   PlanetView planet;
   NebulaView nebula;
+  StarView star;
   std::array<Point, MaxBodies> points;   // story bodies as seen from the camera, and free lights
   int pointCount = 0;
   float sky = 1, stars = 1;      // gain of the sky map and of the star field
