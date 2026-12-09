@@ -230,7 +230,8 @@ int main()
   for (double t = step; t <= CycleSeconds + 1; t += step)
   {
     const Story story = StoryAt(t, deep);
-    Check(story.count <= MaxBodies && story.spotCount <= 4, "the body list overflows");
+    // StoryAt drops the bodies that do not fit, so a full list is an overflow.
+    Check(story.count < MaxBodies && story.spotCount <= 4, "the body list overflows");
     Check(story.activity >= 0.9f && story.activity <= 2.2f, "the disk activity is out of range");
     for (int i = 0; i < story.count; ++i)
     {
