@@ -16,6 +16,9 @@ expected = {
     "stars.bin": ((value("Stars"), 7, 0), value("Stars") * 28),
     "sky.bin": ((value("Face"), value("Face"), 3), 6 * value("Face") ** 2 * 3),
     "noise.bin": ((value("NoiseWidth"), value("NoiseHeight"), 1), value("NoiseWidth") * value("NoiseHeight")),
+    "planet.bin": ((value("PlanetWidth"), value("PlanetHeight"), 3), value("PlanetWidth") * value("PlanetHeight") * 3),
+    "rings.bin": ((value("RingCount"), 1, 4), value("RingCount") * 4),
+    "moon.bin": ((value("MoonWidth"), value("MoonHeight"), 3), value("MoonWidth") * value("MoonHeight") * 3),
     "glyphs.bin": ((value("AtlasWidth"), value("AtlasHeight"), 1), value("AtlasWidth") * value("AtlasHeight")),
 }
 for name, (header, size) in expected.items():

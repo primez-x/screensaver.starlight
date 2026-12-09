@@ -12,13 +12,15 @@
 //       The exposure runs from frame to frame, as in the add-on.
 //
 // Output: <prefix>.rgb (8-bit display image, top row first), <prefix>.light (32-bit float RGB scene light, top row
-// first) and <prefix>.txt (size, exposure and light meter value of each frame). A clip writes <output file>.txt.
+// first) and <prefix>.txt (size, start time of the launch, exposure and light meter value of each frame). A clip
+// writes <output file>.txt.
 //
 // A frame file holds one record per line, a key and numbers:
 //   size W H / camera right(3) up(3) forward(3) / eye x y z / gains sky stars fade / exposure E (pinned)
 //   deep 0|1 / accent r g b / accent2 r g b / hole direction(3) x(3) y(3) normal(3) radius speed
 //   flow turns offset weight contrast (twice) / spot azimuth radius gain size (up to 4 lines)
 //   level activity jet jetFront disk / point direction(3) lens light(3) soft / clock hours minutes day month
+//   star direction(3) light / globe centre(3) axis(3) prime(3) scale polar ringInner ringOuter haze tint(3) moon disc
 #include "Journey.h"
 #include "Renderer.h"
 #include <EGL/egl.h>
@@ -90,6 +92,13 @@ Job ReadSpec(const std::string& path)
       in >> point.soft;
     }
     else if (key == "clock") in >> job.clock.hours >> job.clock.minutes >> job.clock.day >> job.clock.month;
+    else if (key == "star") frame.planet.star = vec(in), in >> frame.planet.starLight;
+    else if (key == "globe" && frame.planet.count < MaxGlobes)
+    {
+      Globe& globe = frame.planet.globes[frame.planet.count++];
+      globe.centre = vec(in), globe.axis = vec(in), globe.prime = vec(in);
+      in >> globe.scale >> globe.polar >> globe.ringInner >> globe.ringOuter >> globe.haze >> globe.tint[0] >> globe.tint[1] >> globe.tint[2] >> globe.moon >> globe.disc;
+    }
     Require(!in.fail(), "bad line in " + path + ": " + line);
   }
   return job;
@@ -109,6 +118,20 @@ void WriteSpec(const std::string& path, const Job& job, float exposure)
   out << "\ngains " << frame.sky << ' ' << frame.stars << ' ' << frame.fade << "\nexposure " << exposure << "\ndeep " << job.settings.deep;
   out << "\naccent " << job.settings.accent[0] << ' ' << job.settings.accent[1] << ' ' << job.settings.accent[2];
   out << "\naccent2 " << job.settings.accent2[0] << ' ' << job.settings.accent2[1] << ' ' << job.settings.accent2[2] << '\n';
+  if (frame.planet.count > 0)
+  {
+    out << "star";
+    vec(frame.planet.star);
+    out << ' ' << frame.planet.starLight << '\n';
+    for (int i = 0; i < frame.planet.count; ++i)
+    {
+      const Globe& globe = frame.planet.globes[i];
+      out << "globe";
+      vec(globe.centre), vec(globe.axis), vec(globe.prime);
+      out << ' ' << globe.scale << ' ' << globe.polar << ' ' << globe.ringInner << ' ' << globe.ringOuter << ' ' << globe.haze << ' ' << globe.tint[0] << ' '
+          << globe.tint[1] << ' ' << globe.tint[2] << ' ' << globe.moon << ' ' << globe.disc << '\n';
+    }
+  }
   // Free lights show without a hole too.
   if (hole.radius <= 0)
     for (int i = 0; i < frame.pointCount; ++i)
@@ -237,6 +260,7 @@ int main(int argc, char** argv)
     Require(renderer.Init(data), renderer.Error());
     std::ofstream log(prefix + ".txt");
     log << "renderer " << glGetString(GL_RENDERER) << "\nsize " << job.width << ' ' << job.height << '\n';
+    if (scene) log << "start " << scene->Start() << '\n';            // the time of the hour at which this launch begins
     std::ofstream film;
     if (clip) film.open(prefix, std::ios::binary);
     for (int n = 0; n < frames; ++n)

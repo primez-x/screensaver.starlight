@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bake the Starlight screensaver data: the real sky, the disk gas and the clock glyphs.
+"""Bake the Starlight screensaver data: the real sky, the disk gas, the ringed planet and the clock glyphs.
 
 Offline development tool (NumPy, Pillow, OpenEXR). The output under
 ``resources/data`` and ``src/Baked.h`` is committed, so a build needs no Python.
@@ -37,6 +37,12 @@ FACE = 1024
 SKY_MAX = 0.32                         # display value of sky texel 255
 SKY_FLOOR, SKY_CURVE, SKY_GAIN = 0.055, 1.25, 0.075
 STAR_GAIN = 30.0 / (2 * math.pi)       # peak pixel light of a V = 2 star
+PLANET = (2048, 1024)                  # surface map of the ringed planet
+PLANET_POLAR = 0.902                   # polar radius of the planet in equatorial radii (Saturn)
+RINGS = 4096                           # samples of the ring profile
+RING_IN, RING_OUT = 1.20, 2.36         # ends of the ring profile in planet radii
+RING_DEPTH = 256                       # samples of the ring depth in Baked.h, for the light of the star behind the rings
+MOON = (1024, 512)                     # surface map of a moon
 FAR_STAR = 1500.0                      # parsecs: the place of a star without a usable distance
 MONTHS = ("JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY",
           "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER")
@@ -140,6 +146,97 @@ def gas_texture(rc, seed=7):
     return np.clip(np.round(np.sqrt(linear / NOISE_GAIN) * 255), 0, 255).astype(np.uint8)
 
 
+# ------------------------------------------------------------------ ringed planet
+
+def noise1d(count, seed, beta=1.6, low=2):
+    """Smooth 1D noise with unit variance from a power-law spectrum."""
+    rng = np.random.default_rng(seed)
+    k = np.fft.rfftfreq(count) * count
+    amplitude = np.where(k >= low, np.power(np.maximum(k, 1), -beta / 2), 0)
+    field = np.fft.irfft(amplitude * np.exp(2j * math.pi * rng.random(k.size)), count)
+    return (field / field.std()).astype(np.float32)
+
+
+def giant_surface(rc, seed=11):
+    """Reflectance of the ringed gas giant by longitude and latitude (row 0 is the south pole)."""
+    width, height = PLANET
+    lat = np.linspace(-90, 90, height)
+    # Bands: slow tone steps plus thin stripes, a little different north and south.
+    tone = np.interp(lat, np.linspace(-90, 90, 4096), noise1d(4096, seed, 2.2, 5)[:4096])
+    stripes = np.interp(lat, np.linspace(-90, 90, 4096), noise1d(4096, seed + 1, 1.2, 30)[:4096])
+    band = np.tanh(1.3 * tone) + .18 * stripes
+    shear = np.abs(np.gradient(band, lat))
+    shear = shear / np.percentile(shear, 95)
+    # Waves and eddies bend the band edges; the eddies are stronger where neighbouring bands shear.
+    waves = rc.fractal_noise((height, width), seed + 2, beta=2.8, stretch=(1.0, 1 / 7), low=3)
+    eddies = rc.fractal_noise((height, width), seed + 3, beta=2.1, stretch=(1.0, 1 / 2.5), low=20)
+    shift = (.55 * waves + .30 * eddies) * (.25 + .9 * np.clip(shear, 0, 1.5))[:, None]
+    shift *= np.cos(np.radians(lat))[:, None] ** .5
+    value = np.interp((lat[:, None] + shift).ravel(), lat, band).reshape(height, width)
+    grain = rc.fractal_noise((height, width), seed + 4, beta=1.8, stretch=(1.0, 1 / 4), low=40)
+    value = value + .05 * grain
+    # Colour: cream at the equator, butterscotch at mid latitudes, grey-blue haze toward the poles.
+    cream, tan, brown, polar = (np.array(c) for c in ((.80, .70, .50), (.66, .53, .34), (.50, .38, .24), (.42, .46, .50)))
+    a = np.abs(lat)[:, None] / 90
+    base = cream * (1 - a ** 1.4)[..., None] + tan * (a ** 1.4)[..., None]
+    pole = np.clip((a - .68) / .25, 0, 1)[..., None] ** 1.5
+    base = base * (1 - .75 * pole) + polar * .75 * pole
+    dark = np.clip(-value, 0, 1.6)[..., None]
+    bright = np.clip(value, 0, 1.6)[..., None]
+    colour = base * (1 - .20 * dark) + (brown - base) * .16 * dark + .07 * bright * (1 - pole)
+    return np.clip(colour, 0, 1).astype(np.float32)
+
+
+def ring_profile(seed=5):
+    """The rings by radius, with the radii of the rings of Saturn: rgb reflectance and optical depth / 4 (C ring, B ring, Cassini Division, A ring, F ring)."""
+    count, inner, outer = RINGS, RING_IN, RING_OUT
+    r = np.linspace(inner, outer, count)
+    fine = noise1d(count, seed, 1.0, 24)
+    mid = noise1d(count, seed + 1, 1.8, 6)
+    step = lambda edge, width=.0015: np.clip((r - edge) / width, 0, 1)
+    band = lambda a, b, width=.0015: step(a, width) * (1 - step(b, width))
+    depth = np.zeros(count)
+    # C ring: thin sheet with plateaus.
+    c_ring = band(1.239, 1.527, .004)
+    plateaus = sum(band(x, x + w) for x, w in ((1.262, .004), (1.283, .003), (1.314, .005), (1.365, .004), (1.402, .006),
+                                                (1.437, .004), (1.468, .005), (1.489, .003)))
+    depth += c_ring * (.07 + .05 * (r - 1.239) / .29 + .22 * plateaus) * (1 + .25 * fine)
+    # B ring: dense, with strong irregular structure.
+    b_ring = band(1.527, 1.951)
+    core = .9 + 1.5 * np.clip((r - 1.60) / .12, 0, 1) + .8 * np.clip((r - 1.73) / .1, 0, 1)
+    depth += b_ring * np.clip(core * (1 + .42 * mid + .25 * fine), .25, 4)
+    # Cassini Division: nearly clear, with the Huygens gap and ringlets.
+    cassini = band(1.951, 2.027)
+    depth += cassini * (.06 + .05 * np.clip(fine, -1, 2)) * (1 - band(1.951, 1.9585, .0006)) + .1 * band(1.9665, 1.9695, .0005) + .09 * band(2.0, 2.008, .0008)
+    # A ring: medium, with the Encke and Keeler gaps and density waves near the outer edge.
+    a_ring = band(2.027, 2.269, .0012)
+    waves = .10 * np.sin((r - 2.027) ** 2 * 5200) * np.clip((r - 2.12) / .1, 0, 1)
+    depth += a_ring * (.72 - .22 * (r - 2.027) / .24 + waves) * (1 + .12 * fine) * (1 - band(2.2125, 2.2180, .0004)) * (1 - band(2.2640, 2.2655, .0003))
+    # F ring: one narrow strand.
+    depth += .35 * np.exp(-.5 * ((r - 2.3265) / .0014) ** 2)
+    depth = np.clip(depth, 0, 4)
+    bright, grey, dirty = np.array((.84, .78, .66)), np.array((.78, .74, .66)), np.array((.46, .42, .36))
+    colour = (bright * b_ring[:, None] + grey * (a_ring + .35 * np.exp(-.5 * ((r - 2.3265) / .003) ** 2))[:, None]
+              + dirty * (c_ring + cassini)[:, None])
+    colour = np.where(colour.sum(axis=1, keepdims=True) > 0, colour, grey)
+    colour = colour * (1 + .05 * mid[:, None])
+    return np.concatenate([np.clip(colour, 0, 1), (depth / 4)[:, None]], axis=1).astype(np.float32)
+
+
+def moon_surface(rc, seed=31, tone=(.55, .53, .50)):
+    """A grey cratered moon: highlands, darker plains and small craters."""
+    width, height = MOON
+    plains = rc.fractal_noise((height, width), seed, beta=2.6, stretch=(1.0, 1.0), low=2)
+    rough = rc.fractal_noise((height, width), seed + 1, beta=1.6, stretch=(1.0, 1.0), low=12)
+    value = .78 + .16 * np.tanh(1.4 * plains) + .07 * rough
+    return np.clip(value[..., None] * np.array(tone), 0, 1).astype(np.float32)
+
+
+def coded(values):
+    """Reflectance or depth in 0..1 as bytes on a square-root scale: the shaders square the texel."""
+    return np.clip(np.round(np.sqrt(np.clip(values, 0, 1)) * 255), 0, 255).astype(np.uint8)
+
+
 # ------------------------------------------------------------------ clock glyphs
 
 def glyphs():
@@ -167,8 +264,11 @@ def glyphs():
     return np.asarray(atlas), cells, pad / scale, scale
 
 
-def header(star_count, cells, pad, glyph_scale):
+def header(star_count, cells, pad, glyph_scale, rings):
     rows = ",\n".join(f"  {{'{c}', {s}, {x}, {y}, {w}, {h}, {a:.4f}f}}" for c, s, x, y, w, h, a in cells)
+    # Mean optical depth of the rings in RING_DEPTH steps from RING_IN to RING_OUT.
+    depth = (rings[:, 3] * 4).reshape(RING_DEPTH, -1).mean(axis=1)
+    depth_rows = ",\n".join("  " + ", ".join(f"{v:.4f}f" for v in depth[n:n + 16]) for n in range(0, RING_DEPTH, 16))
     return f"""// Generated by tools/bake.py. Do not edit.
 #pragma once
 namespace starlight::baked
@@ -179,6 +279,12 @@ inline constexpr float DiskInner = {R_IN:.1f}f, DiskOuter = {R_OUT:.1f}f;
 inline constexpr int NoiseWidth = {NOISE[0]}, NoiseHeight = {NOISE[1]};
 inline constexpr float NoiseGain = {NOISE_GAIN:.1f}f, SkyMax = {SKY_MAX:.2f}f;
 inline constexpr int Face = {FACE}, Stars = {star_count};
+inline constexpr int PlanetWidth = {PLANET[0]}, PlanetHeight = {PLANET[1]}, RingCount = {RINGS}, MoonWidth = {MOON[0]}, MoonHeight = {MOON[1]};
+inline constexpr float PlanetPolar = {PLANET_POLAR:.3f}f, RingInner = {RING_IN:.2f}f, RingOuter = {RING_OUT:.2f}f;   // planet radii
+// Optical depth of the rings in even steps from RingInner to RingOuter.
+inline constexpr float RingDepth[{RING_DEPTH}] = {{
+{depth_rows}
+}};
 inline constexpr int AtlasWidth = 2048, AtlasHeight = 512;
 inline constexpr float GlyphPad = {pad:.1f}f, GlyphScale = {glyph_scale:.1f}f;
 struct Glyph {{ char character; int set, x, y, width, height; float advance; }};
@@ -194,7 +300,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cosmos", type=Path, default=ROOT.parent / "skin.starlight/tools")
     parser.add_argument("--data", type=Path, required=True)
-    parser.add_argument("--only", nargs="*", default=[], help="stars, sky, gas, glyphs")
+    parser.add_argument("--only", nargs="*", default=[], help="stars, sky, gas, planet, glyphs")
     args = parser.parse_args()
     sys.path.insert(0, str(args.cosmos))
     import render_cosmos as rc
@@ -210,8 +316,13 @@ def main():
         write("sky.bin", (FACE, FACE, 3), sky_cube(rc, args.data / "milkyway_2020_4k.exr"))
     if wanted("gas"):
         write("noise.bin", (NOISE[0], NOISE[1], 1), gas_texture(rc))
+    rings = ring_profile()
+    if wanted("planet"):
+        write("planet.bin", (PLANET[0], PLANET[1], 3), coded(giant_surface(rc)))
+        write("rings.bin", (RINGS, 1, 4), coded(rings))
+        write("moon.bin", (MOON[0], MOON[1], 3), coded(moon_surface(rc)))
     (ROOT / "src").mkdir(exist_ok=True)
-    (ROOT / "src/Baked.h").write_text(header(len(catalogue), cells, pad, glyph_scale))
+    (ROOT / "src/Baked.h").write_text(header(len(catalogue), cells, pad, glyph_scale, rings))
     print("stars", len(catalogue), "glyphs", len(cells))
 
 

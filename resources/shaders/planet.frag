@@ -1,8 +1,10 @@
 #version 300 es
 precision highp float;
-// A planet with rings, lit by one star. Lengths are equatorial radii of the planet.
+// A globe, with or without rings, lit by one star: a planet or a moon. Lengths are equatorial radii of the globe.
+// Both maps hold bytes on a square-root scale: the shader squares each texel.
 uniform sampler2D uSurface;          // reflectance by longitude (x) and latitude (y, south to north)
 uniform sampler2D uRings;            // by radius from inner to outer edge: rgb reflectance, a optical depth / 4
+uniform vec3 uTint;                  // colour of the surface on top of the map
 uniform mat3 uCamera;
 uniform vec2 uTan;
 uniform vec3 uCentre;                // planet centre from the camera
@@ -10,7 +12,7 @@ uniform vec3 uAxis, uPrime;          // rotation axis and the direction of longi
 uniform vec4 uSun;                   // direction to the star (unit), light of a white surface that faces the star
 uniform vec3 uSunColour;
 uniform vec4 uShape;                 // polar radius, ring inner radius, ring outer radius, haze
-uniform vec2 uFade;                  // light gain, pixel size at the planet in radii (edge smoothing)
+uniform vec3 uFade;                  // light gain, pixel size at the globe in radii (edge smoothing), share of the globe that shows
 in vec2 vNdc;
 out vec4 fragment;
 const float PI = 3.14159265;
@@ -30,28 +32,24 @@ float globe(vec3 o, vec3 d, out vec3 normal)
   normal = normalize(p + stretch * dot(p, uAxis) * uAxis);
   return t;
 }
-// Ring matter at radius `r`: rgb reflectance, a optical depth. Zero outside the rings.
-vec4 ringAt(float r)
+// Ring matter at radius `r`: rgb reflectance, a optical depth. Zero outside the rings. `spread` is the change of
+// that radius across one pixel: the profile is read at the level that holds one sample per pixel, so fine ringlets
+// that are smaller than a pixel do not flicker when the camera moves.
+vec4 ringAt(float r, float spread)
 {
   float at = (r - uShape.y) / max(uShape.z - uShape.y, 1e-4);
-  vec4 ring = textureLod(uRings, vec2(at, 0.5), 0.0);
+  float texels = spread * float(textureSize(uRings, 0).x) / max(uShape.z - uShape.y, 1e-4);
+  vec4 ring = textureLod(uRings, vec2(at, 0.5), clamp(log2(max(texels, 1.0)), 0.0, 12.0));
+  ring *= ring;
   ring.a *= 4.0 * step(0.0, at) * step(at, 1.0) * step(uShape.y, uShape.z - 1e-4);
   return ring;
 }
-// Share of the starlight that reaches point `p`: the rings and the globe cast shadows.
-float sunlight(vec3 p, bool onRing)
+// Radius at which the line from point `p` to the star crosses the ring plane, or -1 when the star is on the same
+// side of the rings as the point.
+float shadowRadius(vec3 p)
 {
-  float lit = 1.0;
-  vec3 normal;
-  if (onRing)
-    lit *= globe(p, uSun.xyz, normal) > 0.0 ? 0.0 : 1.0;
-  else
-  {
-    float side = dot(uSun.xyz, uAxis);
-    float t = -dot(p, uAxis) / side;
-    if (t > 0.0) lit *= exp(-ringAt(length(p + t * uSun.xyz)).a / max(abs(side), 0.02));
-  }
-  return lit;
+  float t = -dot(p, uAxis) / dot(uSun.xyz, uAxis);
+  return t > 0.0 ? length(p + t * uSun.xyz) : -1.0;
 }
 void main()
 {
@@ -61,13 +59,25 @@ void main()
   float surface = globe(o, d, normal);
   vec3 light = vec3(0.0);
   float through = 1.0;                 // share of the background that still shows
+  // Every value that needs a change across the pixel comes first: the branches below may not take one.
   // Rings: the ray meets the equator plane once.
   float tilt = dot(d, uAxis);
   float reach = -dot(o, uAxis) / tilt;
+  vec3 onRings = o + reach * d;
+  float ringRadius = length(onRings), ringSpread = fwidth(ringRadius);
+  // The globe: longitude and latitude of the surface point, and the place of the ring shadow on that point.
+  vec3 onGlobe = o + max(surface, 0.0) * d;
+  float latitude = asin(clamp(dot(normalize(onGlobe), uAxis), -1.0, 1.0));
+  float longitude = atan(dot(onGlobe, cross(uAxis, uPrime)), dot(onGlobe, uPrime));
+  // The seam of the longitude sits where the gradient jumps: take the gradient of a turned copy there.
+  float turned = fract(longitude / (2.0 * PI) + 1.0);
+  float plain = longitude / (2.0 * PI) + 0.5;
+  vec2 dx = abs(plain - 0.5) < 0.25 ? vec2(dFdx(plain), dFdx(latitude / PI)) : vec2(dFdx(turned), dFdx(latitude / PI));
+  vec2 dy = abs(plain - 0.5) < 0.25 ? vec2(dFdy(plain), dFdy(latitude / PI)) : vec2(dFdy(turned), dFdy(latitude / PI));
+  float shadow = shadowRadius(onGlobe), shadowSpread = fwidth(shadow);
   if (reach > 0.0 && (surface < 0.0 || reach < surface))
   {
-    vec3 p = o + reach * d;
-    vec4 ring = ringAt(length(p));
+    vec4 ring = ringAt(ringRadius, ringSpread);
     if (ring.a > 0.0)
     {
       float m0 = max(abs(dot(uSun.xyz, uAxis)), 0.02), m = max(abs(tilt), 0.02);
@@ -78,26 +88,24 @@ void main()
       float toward = dot(d, uSun.xyz);     // 1 when the camera looks at the star through the rings
       // Ring grains scatter back toward the star, and fine dust scatters forward past the star.
       float phase = sameSide ? 0.9 + 0.5 * max(-toward, 0.0) : 0.5 + 2.2 * pow(max(toward, 0.0), 8.0);
-      light += ring.rgb * uSunColour * (uSun.w * phase * (sameSide ? reflected : passed) * sunlight(p, true));
+      // The globe casts a shadow on the rings.
+      vec3 unused;
+      float lit = globe(onRings, uSun.xyz, unused) > 0.0 ? 0.0 : 1.0;
+      light += ring.rgb * uSunColour * (uSun.w * phase * (sameSide ? reflected : passed) * lit);
       through = exp(-ring.a / m);
     }
   }
   if (surface > 0.0)
   {
-    vec3 p = o + surface * d;
     float m0 = dot(normal, uSun.xyz), m = max(dot(normal, -d), 0.0);
-    float latitude = asin(clamp(dot(normalize(p), uAxis), -1.0, 1.0));
-    float longitude = atan(dot(p, cross(uAxis, uPrime)), dot(p, uPrime));
-    // The seam of the longitude sits where the gradient jumps: take the gradient of a turned copy there.
-    float turned = fract(longitude / (2.0 * PI) + 1.0);
-    float plain = longitude / (2.0 * PI) + 0.5;
-    vec2 dx = abs(plain - 0.5) < 0.25 ? vec2(dFdx(plain), dFdx(latitude / PI)) : vec2(dFdx(turned), dFdx(latitude / PI));
-    vec2 dy = abs(plain - 0.5) < 0.25 ? vec2(dFdy(plain), dFdy(latitude / PI)) : vec2(dFdy(turned), dFdy(latitude / PI));
     vec3 reflectance = textureGrad(uSurface, vec2(plain, latitude / PI + 0.5), dx, dy).rgb;
+    reflectance *= reflectance * uTint;
+    // The rings cast a shadow on the globe.
+    float lit = shadow > 0.0 ? exp(-ringAt(shadow, shadowSpread).a / max(abs(dot(uSun.xyz, uAxis)), 0.02)) : 1.0;
     // Minnaert law for a deep atmosphere, with a soft terminator.
     float day = smoothstep(-0.06, 0.22, m0);
     float shade = pow(max(m0, 0.0) + 0.02 * day, 0.86) * pow(max(m, 0.03), -0.14) * day;
-    vec3 globeLight = reflectance * uSunColour * (uSun.w * shade * sunlight(p, false));
+    vec3 globeLight = reflectance * uSunColour * (uSun.w * shade * lit);
     // Haze at the limb scatters starlight: a thin rim on the day side, and a ring of light round the
     // whole limb when the star stands behind the planet.
     float behind = pow(max(dot(d, uSun.xyz), 0.0), 10.0);
@@ -112,5 +120,5 @@ void main()
     light += through * globeLight * edge;
     through *= 1.0 - edge;
   }
-  fragment = vec4(light * uFade.x, 1.0 - through);
+  fragment = vec4(light * uFade.x, 1.0 - through) * uFade.z;
 }

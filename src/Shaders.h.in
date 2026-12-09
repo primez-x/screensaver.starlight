@@ -9,6 +9,7 @@ inline constexpr char PointsVert[] = R"GLSL(@points_vert@)GLSL";
 inline constexpr char PointsFrag[] = R"GLSL(@points_frag@)GLSL";
 inline constexpr char LensDiskFrag[] = R"GLSL(@lens_disk_frag@)GLSL";
 inline constexpr char BeamFrag[] = R"GLSL(@beam_frag@)GLSL";
+inline constexpr char PlanetFrag[] = R"GLSL(@planet_frag@)GLSL";
 inline constexpr char BlurFrag[] = R"GLSL(@blur_frag@)GLSL";
 inline constexpr char ToneFrag[] = R"GLSL(@tone_frag@)GLSL";
 inline constexpr char PackFrag[] = R"GLSL(@pack_frag@)GLSL";

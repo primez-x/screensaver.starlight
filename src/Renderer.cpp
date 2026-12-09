@@ -146,19 +146,25 @@ bool Renderer::Init(const std::string& dataFolder)
   Release();
   m_error.clear();
   glGetIntegerv(GL_FRAMEBUFFER_BINDING, &m_screen);
-  std::vector<unsigned char> stars, sky, noise, atlas;
+  std::vector<unsigned char> stars, sky, noise, atlas, planet, rings, moon;
   unsigned starHeader[3] = {baked::Stars, 7, 0}, skyHeader[3] = {baked::Face, baked::Face, 3};
   unsigned noiseHeader[3] = {baked::NoiseWidth, baked::NoiseHeight, 1}, atlasHeader[3] = {baked::AtlasWidth, baked::AtlasHeight, 1};
+  unsigned planetHeader[3] = {baked::PlanetWidth, baked::PlanetHeight, 3}, ringHeader[3] = {baked::RingCount, 1, 4};
+  unsigned moonHeader[3] = {baked::MoonWidth, baked::MoonHeight, 3};
   if (!Load(dataFolder + "stars.bin", starHeader, stars, static_cast<size_t>(baked::Stars) * 7 * sizeof(float))
       || !Load(dataFolder + "sky.bin", skyHeader, sky, static_cast<size_t>(6) * baked::Face * baked::Face * 3)
       || !Load(dataFolder + "noise.bin", noiseHeader, noise, static_cast<size_t>(baked::NoiseWidth) * baked::NoiseHeight)
-      || !Load(dataFolder + "glyphs.bin", atlasHeader, atlas, static_cast<size_t>(baked::AtlasWidth) * baked::AtlasHeight))
+      || !Load(dataFolder + "glyphs.bin", atlasHeader, atlas, static_cast<size_t>(baked::AtlasWidth) * baked::AtlasHeight)
+      || !Load(dataFolder + "planet.bin", planetHeader, planet, static_cast<size_t>(baked::PlanetWidth) * baked::PlanetHeight * 3)
+      || !Load(dataFolder + "rings.bin", ringHeader, rings, static_cast<size_t>(baked::RingCount) * 4)
+      || !Load(dataFolder + "moon.bin", moonHeader, moon, static_cast<size_t>(baked::MoonWidth) * baked::MoonHeight * 3))
     return false;
   m_sky = Program(shader::ScreenVert, shader::LensSkyFrag);
   m_field = Program(shader::FieldVert, shader::PointsFrag);
   m_points = Program(shader::PointsVert, shader::PointsFrag);
   m_disk = Program(shader::ScreenVert, shader::LensDiskFrag);
   m_beam = Program(shader::ScreenVert, shader::BeamFrag);
+  m_globe = Program(shader::ScreenVert, shader::PlanetFrag);
   m_blur = Program(shader::ScreenVert, shader::BlurFrag);
   m_tone = Program(shader::ScreenVert, shader::ToneFrag);
   m_pack = Program(shader::ScreenVert, shader::PackFrag);
@@ -194,6 +200,9 @@ bool Renderer::Init(const std::string& dataFolder)
   glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
   m_noise = Texture2D(GL_R8, baked::NoiseWidth, baked::NoiseHeight, GL_RED, GL_UNSIGNED_BYTE, noise.data(), true, true);
   m_atlas = Texture2D(GL_R8, baked::AtlasWidth, baked::AtlasHeight, GL_RED, GL_UNSIGNED_BYTE, atlas.data(), true, false);
+  m_planetMap = Texture2D(GL_RGB8, baked::PlanetWidth, baked::PlanetHeight, GL_RGB, GL_UNSIGNED_BYTE, planet.data(), true, true);
+  m_ringMap = Texture2D(GL_RGBA8, baked::RingCount, 1, GL_RGBA, GL_UNSIGNED_BYTE, rings.data(), true, false);
+  m_moonMap = Texture2D(GL_RGB8, baked::MoonWidth, baked::MoonHeight, GL_RGB, GL_UNSIGNED_BYTE, moon.data(), true, true);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
   m_bend = Texture2D(GL_R32F, BendCount, 1, GL_RED, GL_FLOAT, nullptr, false, false);
   m_images = Texture2D(GL_RGBA32F, ImageCount, 2, GL_RGBA, GL_FLOAT, nullptr, false, false);
@@ -217,9 +226,9 @@ bool Renderer::Init(const std::string& dataFolder)
 void Renderer::Release()
 {
   const unsigned buffers[] = {m_quadBuffer, m_starBuffer, m_bodyBuffer, m_textBuffer, m_reads[0], m_reads[1]};
-  const unsigned textures[] = {m_cube, m_noise, m_atlas, m_bend, m_images, m_orbit};
+  const unsigned textures[] = {m_cube, m_noise, m_atlas, m_bend, m_images, m_orbit, m_planetMap, m_ringMap, m_moonMap};
   glDeleteBuffers(6, buffers);
-  glDeleteTextures(6, textures);
+  glDeleteTextures(9, textures);
   m_uniforms.clear();
   const auto drop = [](Target& target)
   {
@@ -230,13 +239,13 @@ void Renderer::Release()
   drop(m_scene), drop(m_meter), drop(m_packed);
   for (auto& level : m_glow)
     for (Target& target : level) drop(target);
-  for (unsigned* program : {&m_sky, &m_field, &m_points, &m_disk, &m_beam, &m_blur, &m_tone, &m_pack, &m_glyph})
+  for (unsigned* program : {&m_sky, &m_field, &m_points, &m_disk, &m_beam, &m_globe, &m_blur, &m_tone, &m_pack, &m_glyph})
   {
     if (*program) glDeleteProgram(*program);
     *program = 0;
   }
   m_quadBuffer = m_starBuffer = m_bodyBuffer = m_textBuffer = m_reads[0] = m_reads[1] = 0;
-  m_cube = m_noise = m_atlas = m_bend = m_images = m_orbit = 0;
+  m_cube = m_noise = m_atlas = m_bend = m_images = m_orbit = m_planetMap = m_ringMap = m_moonMap = 0;
   m_tableRadius = m_tableSpeed = 0;
   m_exposure = 1, m_mean = 0, m_frames = 0;
   m_ready = false;
@@ -424,7 +433,53 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     if (jet) beam(1);
   }
 
-  // 6. Point lights: the story bodies, bent by the hole, and free lights.
+  // 6. The planet and the moons, far globes first. Each globe draws inside the box that holds that globe on the screen.
+  const PlanetView& planet = frame.planet;
+  if (planet.count > 0)
+  {
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    looking(m_globe);
+    glUniform4f(At(m_globe, "uSun"), planet.star.x, planet.star.y, planet.star.z, planet.starLight);
+    glUniform3fv(At(m_globe, "uSunColour"), 1, SunColour.data());
+    Bind(At(m_globe, "uRings"), 1, GL_TEXTURE_2D, m_ringMap);
+    glEnable(GL_SCISSOR_TEST);
+    const float focal = sceneWidth / (2 * tanX);                    // pixels of the scene target per unit of tangent
+    for (int i = 0; i < planet.count; ++i)
+    {
+      const Globe& globe = planet.globes[i];
+      Bind(At(m_globe, "uSurface"), 0, GL_TEXTURE_2D, globe.moon ? m_moonMap : m_planetMap);
+      vec3(m_globe, "uCentre", globe.centre);
+      vec3(m_globe, "uAxis", globe.axis);
+      vec3(m_globe, "uPrime", globe.prime);
+      glUniform4f(At(m_globe, "uShape"), globe.polar, globe.ringInner, globe.ringOuter, globe.haze);
+      glUniform3fv(At(m_globe, "uTint"), 1, globe.tint.data());
+      const float distance = std::sqrt(Dot(globe.centre, globe.centre));
+      glUniform3f(At(m_globe, "uFade"), frame.fade, distance * 2 * tanX / sceneWidth, globe.disc);
+      // The box: the globe with the rings is a sphere of radius `reach` at `distance`.
+      const float reach = std::max(globe.ringOuter, 1.0f) * 1.02f;
+      const float x = Dot(globe.centre, frame.right), y = Dot(globe.centre, frame.up), z = Dot(globe.centre, frame.forward);
+      int left = 0, bottom = 0, right = sceneWidth, top = sceneHeight;
+      if (z > 1.5f * reach)
+      {
+        const float sine = reach / distance, tangent = sine / std::sqrt(1 - sine * sine), offAxis = (x * x + y * y) / (z * z);
+        if (tangent * tangent * offAxis < 0.25f)
+        {
+          // A sphere away from the view axis shows as an ellipse that is longer by 1 / cosine squared.
+          const float half = 1.15f * tangent * (1 + offAxis) * focal + 2, centreX = x / z * focal + sceneWidth * 0.5f, centreY = y / z * focal + sceneHeight * 0.5f;
+          left = std::clamp(static_cast<int>(std::floor(centreX - half)), 0, sceneWidth), right = std::clamp(static_cast<int>(std::ceil(centreX + half)), 0, sceneWidth);
+          bottom = std::clamp(static_cast<int>(std::floor(centreY - half)), 0, sceneHeight), top = std::clamp(static_cast<int>(std::ceil(centreY + half)), 0, sceneHeight);
+        }
+      }
+      else if (z < -reach)
+        right = top = 0;                                              // behind the camera
+      if (right <= left || top <= bottom) continue;
+      glScissor(left, bottom, right - left, top - bottom);
+      Quad();
+    }
+    glDisable(GL_SCISSOR_TEST);
+  }
+
+  // 7. Point lights: the story bodies, bent by the hole, and free lights.
   if (frame.pointCount > 0)
   {
     glBlendFunc(GL_ONE, GL_ONE);
@@ -441,7 +496,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     glDisableVertexAttribArray(2);
   }
 
-  // 7. Glow: blurred copies of the scene at four sizes, read from the smaller levels of the scene.
+  // 8. Glow: blurred copies of the scene at four sizes, read from the smaller levels of the scene.
   glDisable(GL_BLEND);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, m_scene.texture);
@@ -464,7 +519,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     Quad();
   }
 
-  // 8. The light meter: the mean display light of this frame, for the exposure two frames from now.
+  // 9. The light meter: the mean display light of this frame, for the exposure two frames from now.
   glUseProgram(m_tone);
   Bind(At(m_tone, "uScene"), 0, GL_TEXTURE_2D, m_scene.texture);
   const char* const glowNames[4] = {"uGlow0", "uGlow1", "uGlow2", "uGlow3"};
@@ -484,7 +539,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
   glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
 
-  // 9. Glow, exposure and display curve, scaled to the screen.
+  // 10. Glow, exposure and display curve, scaled to the screen.
   glBindFramebuffer(GL_FRAMEBUFFER, m_screen);
   glViewport(x, y, width, height);
   glUseProgram(m_tone);
@@ -492,7 +547,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   glUniform3f(At(m_tone, "uTone"), m_exposure, 0, 0);
   Quad();
 
-  // 10. Clock and date.
+  // 11. Clock and date.
   glEnable(GL_BLEND);
   if (!clock.hours.empty())
   {

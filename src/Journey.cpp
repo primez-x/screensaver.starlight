@@ -29,6 +29,11 @@ const Vec3d DiskNormal = FromSky(334.19, -23.56);
 const Vec3d DiskNode = Unit(Cross(DiskNormal, GalaxyCentre));
 // The hole stands where the catalogue sky is still dense: 9 of 10 bright stars of the sky of the Sun show there.
 const Vec3d HolePlace = FromSky(97, -24) * 140.0;
+// The ringed planet is Saturn as the planet stood in 2021: 9.58 astronomical units from the Sun, with the Sun 18
+// degrees over the ring plane. The node line of the planet points at the meridian of the Sun.
+const Vec3d PlanetPlace = FromSky(130.82, 18.16) * -4.644e-5;
+const Vec3d PlanetAxis = FromSky(40.589, 83.537);
+const Vec3d PlanetNode = Unit(PlanetPlace * -1.0 - PlanetAxis * Dot(PlanetPlace * -1.0, PlanetAxis));
 
 // ---- Keys. `Auto` marks a direction that the path sets: the first two keys of a stop face the stop before, the
 // last two keys face the stop after. A flight then runs on the line through both objects, and the camera moves
@@ -38,8 +43,11 @@ constexpr double Auto = 1e9;
 // Range where an object is a point of about one pixel, in units of the object: the hole with the disk, a planet, a star.
 constexpr double Far = 1e5, FarPlanet = 4000, FarStar = 3000;
 // Time, range, elevation, azimuth, roll.
+// The planet: the hour starts in the shadow of the planet, under the ring plane, with the Sun behind the globe.
+// The camera leaves the shadow, rises through the ring plane outside the rings, and goes round to the day side.
 constexpr Key PlanetKeys[] = {
-  {0, 9.0, 12, 250, 6}, {110, 7.4, 8, 215, 8}, {220, 9.0, 6, 180, 4}, {275, 14, Auto, Auto, 2}, {310, FarPlanet, Auto, Auto, 0}};
+  {0, 9.0, -17, 181, 4}, {60, 8.6, -8, 171, 6}, {115, 8.0, 5, 150, 8}, {170, 7.4, 12, 118, 6}, {230, 8.6, 6, 72, 3},
+  {275, 14, Auto, Auto, 1}, {310, FarPlanet, Auto, Auto, 0}};
 constexpr Key NebulaKeys[] = {
   {460, 5.0, Auto, Auto, 0}, {480, 3.3, Auto, Auto, 4}, {580, 2.2, 8, -40, 6}, {690, 1.9, -6, -15, 2}, {780, 2.6, 10, 5, 0},
   {800, 3.2, Auto, Auto, 0}, {820, 5.0, Auto, Auto, 0}};
@@ -80,7 +88,7 @@ template <int N> Stop Make(Object object, double mark, const Vec3d& place, doubl
   return {object, mark, place, unit, node, axis, keys, N};
 }
 const Stop Stops[StopCount] = {
-  Make(Object::Planet, 0, Vec3d{}, 1.9531e-9, GalaxyNode, GalaxyPole, PlanetKeys),                       // the radius of Saturn
+  Make(Object::Planet, 0, PlanetPlace, 1.9531e-9, PlanetNode, PlanetAxis, PlanetKeys),                   // the radius of Saturn
   Make(Object::Nebula, 480, FromSky(83.82, -5.39) * 410.0, 6.0, GalaxyNode, GalaxyPole, NebulaKeys),      // the place of the Orion Nebula
   Make(Object::Hole, 960, HolePlace, MassParsec, DiskNode, DiskNormal, HoleOneKeys),
   Make(Object::Cluster, 1440, FromSky(56.75, 24.12) * 135.0, 3.2, GalaxyNode, GalaxyPole, ClusterKeys),   // the Pleiades

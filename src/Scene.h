@@ -93,12 +93,65 @@ struct HoleView
 // radius the frame holds no hole.
 inline constexpr float DiskNear = 1.5e4f, DiskFar = 6e4f;
 inline constexpr double HoleFar = 1.2e7;
+// ---- The ringed planet: Saturn, with four of the large moons, and the Sun as the star of the planet.
+// The planet and the moons turn at a film speed of their own: PlanetLapse times real time. With that speed the
+// planet turns once in 8 minutes.
+inline constexpr double PlanetLapse = 80, PlanetDayHours = 10.656;
+struct Moon
+{
+  double orbit, radius;          // radius of the orbit and of the moon, in planet radii
+  double days;                   // period of the orbit
+  double phase;                  // place on the orbit at the start of the hour, in turns from the node line of the planet
+  std::array<float, 3> tint;     // colour of the surface
+  float haze;
+};
+inline constexpr int MoonCount = 4;
+inline constexpr Moon Moons[MoonCount] = {
+  {4.89, 0.0088, 1.888, 0.21, {0.92f, 0.92f, 0.92f}, 0},          // Tethys
+  {6.26, 0.0093, 2.737, 0.62, {0.90f, 0.90f, 0.90f}, 0},          // Dione
+  {8.75, 0.0127, 4.518, 0.86, {0.88f, 0.87f, 0.86f}, 0},          // Rhea
+  {20.27, 0.0427, 15.945, 0.34, {0.80f, 0.58f, 0.30f}, 0.3f},     // Titan, under orange haze
+};
+// The place of a moon from the centre of the planet, in planet radii (sky axes), at a time of the hour.
+Vec3d MoonAt(int moon, double hour);
+// A globe that the renderer draws with the planet shader: the planet or a moon. Lengths are radii of that globe.
+struct Globe
+{
+  Vec3 centre;                   // from the camera to the centre of the globe
+  Vec3 axis, prime;              // rotation axis and the direction of longitude zero (unit, at right angles)
+  float scale = 1;               // radius of this globe in planet radii
+  float polar = 1;               // polar radius
+  float ringInner = 0, ringOuter = 0;   // rings from and to; 0 for a globe without rings
+  float haze = 0;
+  std::array<float, 3> tint{1, 1, 1};
+  bool moon = false;             // the surface map: the moon map or the planet map
+  float disc = 1;                // share of the light that draws as a disc; the rest is one point of light
+};
+inline constexpr int MaxGlobes = MoonCount + 1;
+// Radius of a globe on the 1920 x 1080 layout, in pixels: a disc from GlobeDisc up, one point of light below GlobePoint.
+inline constexpr float GlobeDisc = 2.5f, GlobePoint = 1.0f;
+struct PlanetView
+{
+  std::array<Globe, MaxGlobes> globes;   // far globes first
+  int count = 0;
+  Vec3 star;                     // unit direction from the planet to the star of the planet
+  float starLight = 1;           // light of a white surface that faces the star
+};
+// The Sun shows as a free point of light at the origin. SunLight is the light from 1 parsec. Near the Sun the light
+// holds at SunCap; beyond SunFar parsecs every catalogue star is brighter and the Sun is gone.
+inline constexpr float SunLight = 35.2f, SunCap = 900, SunFar = 85;
+inline constexpr std::array<float, 3> SunColour{1.0f, 0.96f, 0.90f};
+// Share of the sunlight that reaches a camera at `camera` (from the centre of the planet, planet radii, sky axes):
+// the globe hides the Sun, and the rings dim the Sun.
+float SunShare(const Vec3d& camera);
+
 struct Frame
 {
   Vec3 right, up, forward;       // camera axes in sky (ICRS) coordinates; right = forward cross up
   Vec3 eye;                      // camera place in parsecs, the Sun at the origin
   HoleView hole;
-  std::array<Point, MaxBodies> points;   // story bodies as seen from the camera
+  PlanetView planet;
+  std::array<Point, MaxBodies> points;   // story bodies as seen from the camera, and free lights
   int pointCount = 0;
   float sky = 1, stars = 1;      // gain of the sky map and of the star field
   float fade = 1;                // fade of the scene: the fade-in after start, and the black seam of the hour

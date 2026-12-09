@@ -30,6 +30,17 @@
 //    disk both show at full light;
 //  - the point of light does not fall with the square of the range;
 //  - bodies show to a camera so far away that each body is far under a pixel.
+// The ringed planet and the Sun:
+//  - the planet is not at the place of the stop, shows at another stop, or a frame holds the planet and the hole;
+//  - a near globe draws before a far globe, so a moon behind the planet shows through;
+//  - the axes of a globe are not orthonormal, or the planet does not turn round the axis;
+//  - a moon leaves the ring plane, sits inside the rings, or breaks Kepler's third law against the other moons;
+//  - the camera grazes a moon, or crosses the ring plane inside the rings;
+//  - a globe pops in: a globe smaller than a pixel has no point of light, or the disc and the point both show at full light;
+//  - the point of light of a moon shows through the planet;
+//  - the Sun is not at the origin, shines through the planet, or does not dim behind the rings;
+//  - the light of the Sun jumps at the planet, does not fall with the square of the distance, pops out, or still
+//    shows where every catalogue star is brighter.
 // Exposure:
 //  - the exposure jumps in one frame, swings round the target with the delay of the light meter, or never reaches the target;
 //  - a black frame drives the exposure to infinity or to a NaN;
@@ -272,6 +283,180 @@ int main()
       for (double hour = start; hour < start + 40; hour += 5) Check(atHole(hour), "a swarm of small bodies falls in while the camera is away");
   }
 
+  // ---- the ringed planet and the Sun
+  {
+    const Scene scene(3, deep);
+    int planetStop = 0;
+    while (StopAt(planetStop).object != Object::Planet) ++planetStop;
+    const Stop& stop = StopAt(planetStop);
+    const double leave = stop.keys[stop.count - 1].time;
+    // Light of the free points of a frame within 0.1 degrees of a direction.
+    const auto pointLight = [](const Frame& frame, const Vec3& direction)
+    {
+      float light = 0;
+      for (int i = 0; i < frame.pointCount; ++i)
+        if (frame.points[i].lens < 0 && Dot(frame.points[i].direction, direction) > 0.9999985f) light += Peak(frame.points[i].light);
+      return light;
+    };
+    bool hidden = false, shown = false, discs = false, points = false, moonDisc = false;
+    float sunBefore = -1, wholePoint = 0, partPoint = 0;
+    int wholePoints = 0, partPoints = 0;
+    Vec3 primeBefore{};
+    for (double hour = 0.25; hour < leave + 60; hour += 0.25)
+    {
+      const Frame frame = AtHour(scene, hour);
+      const Pose pose = PoseAt(hour);
+      const PlanetView& view = frame.planet;
+      Check(frame.hole.radius == 0, "a frame holds the planet and the hole");
+      const Vec3d toPlanet = (stop.place - pose.eye) * (1 / stop.unit);       // planet radii
+      const double range = Length(toPlanet);
+      const float pixels = static_cast<float>(baked::Focal / range);            // radius of the planet on the screen
+      // The planet: the globe with the rings.
+      const Globe* planet = nullptr;
+      double farthest = 1e300;
+      for (int i = 0; i < view.count; ++i)
+      {
+        const Globe& globe = view.globes[i];
+        const double distance = Length(globe.centre) * globe.scale;
+        Check(distance <= farthest * (1 + 1e-5), "a near globe draws before a far globe");
+        farthest = distance;
+        Check(Near(Length(globe.axis), 1) && Near(Length(globe.prime), 1) && Near(Dot(globe.axis, globe.prime), 0), "the axes of a globe are not orthonormal");
+        Check(globe.disc > 0 && globe.disc <= 1 && globe.scale > 0, "a globe of the frame draws no disc");
+        if (globe.ringOuter > 0) planet = &globe;
+      }
+      if (pixels > GlobePoint)
+      {
+        Check(planet != nullptr, "the planet is missing at the stop of the planet");
+        discs = true;
+      }
+      if (planet)
+      {
+        Check(Length(planet->centre - Narrow(toPlanet)) < 1e-4f * static_cast<float>(range) && planet->scale == 1, "the planet is not at the place of the stop");
+        Check(Length(planet->axis - Narrow(stop.axis)) < 1e-5f && planet->polar == baked::PlanetPolar && planet->ringInner == baked::RingInner
+              && planet->ringOuter == baked::RingOuter, "the planet does not stand on the axis of the stop");
+        // The planet turns prograde: longitude zero moves by the time-lapsed day.
+        if (Length(primeBefore) > 0)
+        {
+          const float turned = std::atan2(Dot(Cross(primeBefore, planet->prime), planet->axis), Dot(primeBefore, planet->prime));
+          Check(Near(turned, static_cast<float>(2 * 3.14159265358979 * 0.25 * PlanetLapse / (PlanetDayHours * 3600)), 1e-4f), "the planet does not turn round the axis");
+        }
+        primeBefore = planet->prime;
+        Check(Near(planet->disc, std::clamp((pixels - GlobePoint) / (GlobeDisc - GlobePoint), 0.0f, 1.0f), 0.3f) && (pixels < GlobeDisc || planet->disc == 1),
+              "the disc of the planet does not follow the size on the screen");
+      }
+      else
+        primeBefore = Vec3{};
+      // The point of light that stands for a small planet: with the disc share, the light stays whole.
+      const float asPoint = pointLight(frame, Narrow(Unit(toPlanet)));
+      if (pixels < GlobePoint && pixels > 0.02f)
+      {
+        points |= asPoint > 0;
+        Check(asPoint > 0 || pose.fade == 0, "a planet smaller than a pixel has no point of light");
+        if (pose.flight == false || pixels > 0.2f) wholePoint += asPoint / (pixels * pixels), ++wholePoints;
+      }
+      // Where the disc gives way to the point, the point holds the share that the disc does not draw.
+      if (planet && planet->disc > 0.2f && planet->disc < 0.8f) partPoint += asPoint / (pixels * pixels * (1 - planet->disc)), ++partPoints;
+      // A moon in front of the middle of the planet may show a point there; a moon behind the planet may not.
+      bool moonInFront = false;
+      for (int m = 0; m < MoonCount; ++m)
+      {
+        const Vec3d toMoon = MoonAt(m, hour) + toPlanet;
+        const bool inLine = Dot(Unit(toMoon), Unit(toPlanet)) > 0.999995;
+        moonInFront |= inLine && Length(toMoon) < range;
+        if (inLine && Length(toMoon) > range && planet && planet->disc == 1) Check(asPoint == 0, "the point of light of a moon shows through the planet");
+      }
+      if (planet && planet->disc == 1 && !moonInFront) Check(asPoint == 0, "the disc and the point of the planet both show at full light");
+      // The camera: clear of the rings in the ring plane.
+      const double height = -Dot(toPlanet, stop.axis), inPlane = std::sqrt(std::max(range * range - height * height, 0.0));
+      Check(inPlane > baked::RingOuter + 1 || std::fabs(height) > 0.5, "the camera crosses the ring plane inside the rings");
+      // Moons: on the ring plane, outside the rings, far from the camera.
+      for (int m = 0; m < MoonCount; ++m)
+      {
+        const Vec3d place = MoonAt(m, hour);                                    // from the planet centre, planet radii
+        Check(std::fabs(Dot(place, stop.axis)) < 1e-9 && std::fabs(Length(place) - Moons[m].orbit) < 1e-9 && Moons[m].orbit > baked::RingOuter + 0.5,
+              "a moon leaves the ring plane or sits inside the rings");
+        Check(Length(place - toPlanet * -1.0) > 25 * Moons[m].radius, "the camera grazes a moon");
+        const Vec3d later = MoonAt(m, hour + 1);
+        const double turned = std::atan2(Dot(Cross(place, later), stop.axis), Dot(place, later));
+        Check(std::fabs(turned - 2 * 3.14159265358979 * PlanetLapse / (Moons[m].days * 86400)) < 1e-9, "a moon does not move prograde at the rate of the orbit");
+        Check(std::fabs(Moons[m].days * Moons[m].days / (Moons[m].orbit * Moons[m].orbit * Moons[m].orbit) / (Moons[0].days * Moons[0].days / (Moons[0].orbit * Moons[0].orbit * Moons[0].orbit)) - 1) < 0.01,
+              "a moon breaks Kepler's third law against the other moons");
+      }
+      for (int i = 0; i < view.count; ++i) moonDisc |= view.globes[i].ringOuter == 0;
+      // The Sun: a free light toward the origin.
+      const float sun = pointLight(frame, Unit(frame.eye * -1.0f));
+      const Vec3d toSun = Unit(pose.eye * -1.0);
+      // Behind the globe: the line to the Sun passes the planet centre closer than the polar radius.
+      const double along = Dot(toPlanet, toSun), miss = Length(toPlanet - toSun * along);
+      if (along > 0 && miss < baked::PlanetPolar - 0.02)
+      {
+        hidden = true;
+        Check(sun == 0, "the Sun shines through the planet");
+      }
+      if ((along < 0 || miss > baked::RingOuter + 0.1) && Length(pose.eye) < 0.5 * SunFar)
+      {
+        shown |= pose.fade == 1;
+        Check(sun > 0 || pose.fade == 0, "the Sun is missing next to the planet");
+      }
+      // At the stop the Sun is near: the light holds at the cap wherever the planet and the rings are out of the line.
+      const bool open = (along < 0 || miss > baked::RingOuter + 0.1) && frame.fade == 1 && !pose.flight;
+      if (sunBefore >= 0 && open) Check(std::fabs(sun - sunBefore) <= 0.02f * sunBefore, "the light of the Sun jumps at the planet");
+      sunBefore = open ? sun : -1;
+      Check(sun <= SunCap * 1.01f, "the Sun is brighter than the cap");
+    }
+    Check(hidden && shown, "the path at the planet never hides and never shows the Sun");
+    Check(wholePoints > 0 && partPoints > 0 && Near(partPoint / partPoints / (wholePoint / wholePoints), 1, 0.05f),
+          "the disc and the point of the planet do not share the light");
+    Check(discs && points && moonDisc, "the planet stop never shows the planet as a disc, as a point, or a moon as a disc");
+    // Behind the rings the Sun dims by the depth of the rings on the line of sight.
+    {
+      // A camera under the ring plane that sees the Sun through the B ring, the Cassini Division and past the rings.
+      const Vec3d star = Unit(stop.place * -1.0);
+      const double sine = Dot(star, stop.axis);
+      const auto through = [&](double radius)
+      {
+        // The line from the camera to the Sun crosses the ring plane at `radius`, to the side of the planet.
+        const Vec3d crossing = Cross(stop.node, stop.axis) * radius;
+        return SunShare(crossing - star * 3.0);                                    // camera 3 radii back along the line
+      };
+      Check(sine > 0.2, "the Sun does not stand over the ring plane");
+      // Mean share of the sunlight across a band of the rings.
+      const auto band = [&](double from, double to)
+      {
+        float sum = 0;
+        for (int n = 0; n < 40; ++n) sum += through(from + (to - from) * (n + 0.5) / 40);
+        return sum / 40;
+      };
+      Check(through(3.5) == 1.0f && through(1.1) == 1.0f, "the Sun dims outside the rings");
+      Check(band(1.62, 1.92) < 0.1f, "the Sun does not dim behind the B ring");
+      Check(band(1.96, 2.02) > 0.5f && band(1.96, 2.02) < 0.95f, "the Sun does not show through the Cassini Division");
+    }
+    // Far from the Sun: the light falls with the square of the distance, fades out before SunFar, and ends there.
+    int square = 0, faded = 0, gone = 0;
+    for (double hour = leave; hour < leave + 80; hour += 0.02)
+    {
+      const Frame frame = AtHour(scene, hour);
+      const float distance = Length(frame.eye), sun = pointLight(frame, Unit(frame.eye * -1.0f));
+      if (distance > 0.3f && distance < 40)
+      {
+        ++square;
+        Check(Near(sun * distance * distance / (SunLight * (1 + 1.6f / SunCap)), 1, 0.02f), "the light of the Sun does not fall with the square of the distance");
+      }
+      if (distance > 0.97f * SunFar && distance < SunFar)
+      {
+        ++faded;
+        Check(sun < 1.5e-4f, "the Sun pops out where the catalogue stars take over");
+      }
+      if (distance > SunFar)
+      {
+        ++gone;
+        Check(sun == 0, "the Sun still shows where every catalogue star is brighter");
+      }
+    }
+    Check(square > 0 && faded > 0 && gone > 0, "the flight from the planet never shows the far Sun");
+    Check(AtHour(scene, 1000).planet.count == 0 && pointLight(AtHour(scene, 1000), Unit(AtHour(scene, 1000).eye * -1.0f)) == 0, "the planet or the Sun shows at the hole");
+  }
+
   // ---- the far hole
   {
     const Scene scene(11, deep);
@@ -450,8 +635,9 @@ int main()
     for (int i = 0; i < frame.pointCount; ++i)
     {
       const Point& point = frame.points[i];
+      // A body near the hole has a lens and the light cap of the bodies. A free light has no lens; the Sun is the brightest.
       Check(Near(Length(point.direction), 1) && (point.lens < 0 || point.lens <= 4 / static_cast<float>(frame.hole.radius) + 1e-6f)
-            && std::isfinite(Peak(point.light)) && Peak(point.light) <= PointCap && point.soft >= 0, "a body point is malformed");
+            && std::isfinite(Peak(point.light)) && Peak(point.light) <= (point.lens < 0 ? SunCap : PointCap) && point.soft >= 0, "a body point is malformed");
     }
   }
   Check(bodyFrames > 60, "the story bodies never show on the hour");

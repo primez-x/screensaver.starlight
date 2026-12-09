@@ -38,6 +38,26 @@ const DiskFrame& Disk()
   return frame;
 }
 Vec3 ToSky(const Vec3& place) { return Disk().node * place.x + Disk().normal * place.y + Disk().side * place.z; }
+// ---- The ringed planet.
+const Stop& Planet()
+{
+  static const int index = []
+  {
+    int stop = 0;
+    while (StopAt(stop).object != Object::Planet) ++stop;
+    return stop;
+  }();
+  return StopAt(index);
+}
+constexpr double SunAngle = 4.855e-4;                 // angular radius of the Sun from the planet
+// Light of a globe as one point: a white Lambert globe of 1 pixel radius, lit and seen from one side, has the
+// light of 2 / 3 of a flat disc. The spread of a point holds 1.635 square pixels of the peak light.
+constexpr float PointShare = 2.0f / 3 * Pi / 1.635f;
+// Reflectance of the planet with the rings as one point, by colour: the point then holds the light of the small
+// disc. Measured from the disc pass at the phase angle of the leave, 52 degrees. A moon takes the mean of the moon map.
+constexpr std::array<float, 3> PlanetPoint{0.725f, 0.632f, 0.453f};
+constexpr float MoonAlbedo = 0.52f;
+
 // The light of the whole disk as one point, for a far camera: peak light times the square of the radius, by the sine
 // of the view angle over the disk plane. Measured from the disk pass between 1000 and 4000 hole masses.
 float FarDisk(float sine)
@@ -231,6 +251,57 @@ Story StoryAt(double seconds, const Settings& settings)
   return story;
 }
 
+Vec3d MoonAt(int moon, double hour)
+{
+  const Stop& planet = Planet();
+  const Moon& orbit = Moons[moon];
+  // Prograde: counterclockwise round the axis of the planet. Each hour starts from the same places.
+  hour -= std::floor(hour / HourSeconds) * HourSeconds;
+  const double turn = orbit.phase + hour * PlanetLapse / (orbit.days * 86400), angle = 2 * 3.14159265358979323846 * (turn - std::floor(turn));
+  return (planet.node * std::cos(angle) + Cross(planet.axis, planet.node) * std::sin(angle)) * orbit.orbit;
+}
+
+// How close the line from `from` along `direction` passes the centre of the planet, in planet radii, with the
+// polar axis stretched so that the globe is a unit sphere. `along` is the way to that closest point; a negative
+// value means that the planet lies behind.
+double Miss(const Vec3d& from, const Vec3d& direction, double& along)
+{
+  const Stop& planet = Planet();
+  const double stretch = 1 / baked::PlanetPolar - 1;
+  const Vec3d c = from + planet.axis * (stretch * Dot(from, planet.axis)), s = Unit(direction + planet.axis * (stretch * Dot(direction, planet.axis)));
+  along = -Dot(c, s);
+  return Length(c + s * along);
+}
+
+float SunShare(const Vec3d& camera)
+{
+  const Stop& planet = Planet();
+  const Vec3d star = Unit(planet.place * -1.0);
+  double share = 1, along;
+  const double miss = Miss(camera, star, along);
+  if (along > 0)
+  {
+    // The limb covers the disc of the Sun over the angular radius of the Sun at the distance of the limb.
+    const double width = SunAngle * along;
+    share = std::clamp((miss - 1 + width) / (2 * width), 0.0, 1.0);
+    share = share * share * (3 - 2 * share);
+  }
+  // The rings: the line to the Sun crosses the ring plane once.
+  const double sine = Dot(star, planet.axis), reach = -Dot(camera, planet.axis) / sine;
+  if (reach > 0)
+  {
+    const int count = static_cast<int>(sizeof(baked::RingDepth) / sizeof(baked::RingDepth[0]));
+    const double at = (Length(camera + star * reach) - baked::RingInner) / (baked::RingOuter - baked::RingInner) * count - 0.5;
+    if (at > -0.5 && at < count - 0.5)
+    {
+      const int low = std::clamp(static_cast<int>(std::floor(at)), 0, count - 2);
+      const double depth = baked::RingDepth[low] + (baked::RingDepth[low + 1] - baked::RingDepth[low]) * std::clamp(at - low, 0.0, 1.0);
+      share *= std::exp(-depth / std::fabs(sine));
+    }
+  }
+  return static_cast<float>(share);
+}
+
 int PointsOf(const Story& story, const Vec3& camera, bool hovers, std::array<Point, MaxBodies>& points)
 {
   const float distance = Length(camera);
@@ -325,8 +396,88 @@ Frame Scene::At(double seconds) const
   const float layer = 1 - Smooth(400, 2000, static_cast<float>(std::fabs(Dot(pose.eye, StopAt(galaxy).axis))));
   frame.sky = (m_settings.deep ? 1.0f : 0.35f) * layer;
   frame.stars = layer;
-  // No hole in the black seam of the hour, far from the hole, or at another object.
-  if (pose.fade <= 0 || StopAt(pose.stop).object != Object::Hole || pose.range >= HoleFar) return frame;
+  if (pose.fade <= 0) return frame;                       // the black seam of the hour holds no object
+  const auto free = [&frame](const Vec3& direction, const Vec3& light, float soft)
+  {
+    if (frame.pointCount < MaxBodies) frame.points[frame.pointCount++] = {direction, -1, light, soft};
+  };
+
+  // ---- The Sun: a point of light at the origin, with a soft glow.
+  const Stop& planet = Planet();
+  const double sunRange = Length(pose.eye);
+  if (sunRange < SunFar)
+  {
+    const float range = static_cast<float>(sunRange);
+    const float light = std::min(SunLight / std::max(range * range, 1e-12f), SunCap) * (1 - Smooth(0.7f * SunFar, SunFar, range))
+                        * SunShare((pose.eye - planet.place) * (1 / planet.unit));
+    if (light > 0)
+    {
+      const Vec3 toward = Narrow(Unit(pose.eye * -1.0)), colour{SunColour[0], SunColour[1], SunColour[2]};
+      free(toward, colour * light, 0);
+      free(toward, colour * (light * (1.6f / SunCap)), 14);
+    }
+  }
+
+  // ---- The ringed planet and the moons, while the camera relates to the planet.
+  if (StopAt(pose.stop).object == Object::Planet)
+  {
+    PlanetView& view = frame.planet;
+    const Vec3d star = Unit(planet.place * -1.0), fromPlanet = (pose.eye - planet.place) * (1 / planet.unit);
+    view.star = Narrow(star);
+    // The planet turns prograde round the axis. Each hour starts from the same face.
+    const double sinceSeam = hour - std::floor(hour / HourSeconds) * HourSeconds;
+    const double day = sinceSeam * PlanetLapse / (PlanetDayHours * 3600), spin = 2 * 3.14159265358979323846 * (day - std::floor(day));
+    const Vec3d prime = planet.node * std::cos(spin) + Cross(planet.axis, planet.node) * std::sin(spin);
+    struct Body { Globe globe; double distance; };
+    std::array<Body, MaxGlobes> bodies;
+    int count = 0;
+    const auto add = [&](const Vec3d& place, double radius, const Globe& look, const std::array<float, 3>& albedo)
+    {
+      // `place` is the centre from the centre of the planet, in planet radii.
+      const Vec3d away = place - fromPlanet;
+      const double distance = Length(away);
+      const float pixels = static_cast<float>(baked::Focal * radius / distance);
+      Globe globe = look;
+      globe.centre = Narrow(away * (1 / radius));
+      globe.scale = static_cast<float>(radius);
+      globe.disc = Smooth(GlobePoint, GlobeDisc, pixels);
+      if (globe.disc > 0 && count < MaxGlobes)
+      {
+        // Far globes first: a near globe then covers a far globe.
+        int slot = count++;
+        for (; slot > 0 && bodies[slot - 1].distance < distance; --slot) bodies[slot] = bodies[slot - 1];
+        bodies[slot] = {globe, distance};
+      }
+      // A globe behind the planet shows no point of light.
+      double along;
+      const bool behind = radius < 1 && Miss(fromPlanet, away, along) < 1 && along > 0 && Dot(away, fromPlanet * -1.0) > Dot(fromPlanet, fromPlanet);
+      if (globe.disc < 1 && pixels > 0.02f && !behind)
+      {
+        // The share that the disc does not draw: one point with the light of the lit part of the globe.
+        const double cosine = std::clamp(Dot(Unit(away * -1.0), star), -1.0, 1.0), angle = std::acos(cosine);
+        const float phase = static_cast<float>((std::sin(angle) + (3.14159265358979323846 - angle) * cosine) / 3.14159265358979323846);
+        const float light = std::min(view.starLight * PointShare * phase * pixels * pixels * (1 - globe.disc), PointCap);
+        free(Narrow(Unit(away)), Vec3{SunColour[0] * albedo[0], SunColour[1] * albedo[1], SunColour[2] * albedo[2]} * light, 0);
+      }
+    };
+    Globe globe;
+    globe.axis = Narrow(planet.axis), globe.prime = Narrow(prime);
+    globe.polar = baked::PlanetPolar, globe.ringInner = baked::RingInner, globe.ringOuter = baked::RingOuter, globe.haze = 0.12f;
+    add(Vec3d{}, 1, globe, PlanetPoint);
+    for (int m = 0; m < MoonCount; ++m)
+    {
+      // A moon keeps one face to the planet.
+      const Vec3d place = MoonAt(m, hour);
+      Globe moon;
+      moon.axis = Narrow(planet.axis), moon.prime = Narrow(Unit(place * -1.0));
+      moon.tint = Moons[m].tint, moon.haze = Moons[m].haze, moon.moon = true;
+      add(place, Moons[m].radius, moon, {MoonAlbedo * moon.tint[0], MoonAlbedo * moon.tint[1], MoonAlbedo * moon.tint[2]});
+    }
+    for (int i = 0; i < count; ++i) view.globes[i] = bodies[i].globe;
+    view.count = count;
+  }
+  // No hole far from the hole or at another object.
+  if (StopAt(pose.stop).object != Object::Hole || pose.range >= HoleFar) return frame;
 
   // ---- The hole. On the path the lens treats the camera as a camera that hovers; in the fall the camera has the
   // speed of the fall.
