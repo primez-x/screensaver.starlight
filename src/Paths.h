@@ -1,0 +1,45 @@
+#pragma once
+// Light paths round the hole for a camera at any radius, hovering or falling. No graphics calls.
+// Lengths are hole masses. tools/paths.py is the reference; tests/paths_test.cpp compares both.
+#include <vector>
+namespace starlight
+{
+// The camera near the hole. `beta` is the speed of free fall (from rest at infinity) past a hovering
+// observer, `w` the radial speed of the camera against that free fall (outward positive), `gamma`
+// the Lorentz factor of `w`. A hovering camera has w = beta. Inside the horizon no camera can hover.
+struct CameraState { double radius, beta, w, gamma; };
+CameraState Hovering(double radius);               // radius must exceed 2
+CameraState Moving(double radius, double w);       // |w| < 1; w = 0 is free fall
+// Light that arrives from a look direction at angle `alpha` from the hole direction (camera frame).
+struct Arrival
+{
+  double impact;     // impact parameter of the light path
+  double slope;      // du/dphi at the camera of the path traced back from the camera (u = 1 / radius)
+  double gain;       // energy of the light at the camera / energy far from the hole
+  bool light;        // false: no light from outside arrives from that direction
+};
+Arrival Arriving(const CameraState& camera, double alpha);
+// Angular radius of the shadow in the camera frame.
+double ShadowAngle(const CameraState& camera);
+// The sky angle (from the hole direction) seen at image angle shadow + exp(ln first + t ln(last / first)),
+// t = index / (count - 1), with last = pi - shadow.
+struct BendTable
+{
+  std::vector<double> angle, gain;
+  double shadow = 0, first = 1e-6;
+};
+BendTable Bend(const CameraState& camera, int count = 1024);
+// Star images by source angle pi (index / (count - 1))^2. Row 0: angle and light gain of the primary
+// image, then of the secondary image. Row 1: their energy gains, then two zeros. 2 * count * 4 values.
+std::vector<float> StarImages(const BendTable& bend, int count = 2048);
+// 1 / radius along the paths traced back from the camera: rows by look angle (cubic spacing round the
+// shadow edge, out to `widest`), columns by swept angle 0..span. An escaped path reads 0; a path that
+// cannot come from outside reads 2.
+struct OrbitTable
+{
+  std::vector<float> u;
+  int rows = 0, cols = 0;
+  double shadow = 0, widest = 0, span = 0;
+};
+OrbitTable Orbit(const CameraState& camera, int rows = 1024, int cols = 1024);
+}

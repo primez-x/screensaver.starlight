@@ -8,7 +8,7 @@ option(STARLIGHT_DEV "Development build: frame pacing log and /tmp/starlight-dev
 include(CTest)
 
 # The scene model has no Kodi or GL dependency, so host tests link the same code as the add-on.
-add_library(starlight_scene STATIC src/Scene.cpp)
+add_library(starlight_scene STATIC src/Scene.cpp src/Paths.cpp)
 set_target_properties(starlight_scene PROPERTIES POSITION_INDEPENDENT_CODE ON
   CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
 target_include_directories(starlight_scene PUBLIC src)
@@ -50,4 +50,8 @@ if(BUILD_TESTING)
   target_link_libraries(scene_test PRIVATE starlight_scene)
   target_compile_options(scene_test PRIVATE -Wall -Wextra -Werror)
   add_test(NAME scene COMMAND scene_test)
+  add_executable(paths_test tests/paths_test.cpp)
+  target_link_libraries(paths_test PRIVATE starlight_scene)
+  target_compile_options(paths_test PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME paths COMMAND paths_test)
 endif()
