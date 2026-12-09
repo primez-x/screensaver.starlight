@@ -421,8 +421,10 @@ Frame Scene::At(double seconds) const
     const Vec3d x = galaxy.node * -1.0, z = galaxy.axis, y = Cross(z, x);
     view.x = Narrow(x), view.y = Narrow(y), view.z = Narrow(z);
     view.eye = Narrow(Vec3d{Dot(pose.eye, x), Dot(pose.eye, y), Dot(pose.eye, z)} * 1e-3);
+    // The style dims the glow of the Milky Way against the stars. The far galaxies follow the model: the galaxy
+    // from outside then looks the same in both styles.
     view.gain = style * (1 - handover.sky) * handover.open;
-    view.far = (1 - handover.stars) * handover.open;
+    view.far = style * (1 - handover.stars) * handover.open;
   }
   const auto free = [&frame](const Vec3& direction, const Vec3& light, float soft)
   {

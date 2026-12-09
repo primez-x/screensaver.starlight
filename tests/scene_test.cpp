@@ -67,6 +67,8 @@
 //  - the camera opens up while the sky map still shows, so the band of the sky flares;
 //  - the stars flare in the handover, the opening jumps, or the opening is not full at the top of the rise;
 //  - the far galaxies show among the stars at full light;
+//  - the Quiet sky style dims the model of the galaxy but not the far galaxies, so the far galaxies come out
+//    brighter than in the Deep space style;
 //  - the model is not seen from the place of the camera, or the galactic axes are not orthonormal and right-handed
 //    with the first axis toward the centre of the galaxy and the third axis north;
 //  - the camera does not expose for the galaxy as the design round set (3% mean light).
@@ -617,10 +619,13 @@ int main()
     }
   }
 
-  // ---- the galaxy view
+  // ---- the galaxy view, in both styles
+  for (const bool deepStyle : {true, false})
   {
-    const Scene scene(8, deep);
-    const float style = deep.deep ? 1.0f : 0.35f;
+    Settings styled = deep;
+    styled.deep = deepStyle;
+    const Scene scene(8, styled);
+    const float style = deepStyle ? 1.0f : 0.35f;
     int galaxyStop = 0;
     while (StopAt(galaxyStop).object != Object::Galaxy) ++galaxyStop;
     const Stop& stop = StopAt(galaxyStop);
@@ -660,15 +665,15 @@ int main()
       const GalaxyView& view = frame.galaxy;
       const Handover at = HandoverAt(static_cast<float>(std::fabs(Dot(pose.eye, stop.axis))));
       Check(Near(frame.sky, style * at.sky * at.open, 1e-4f) && Near(frame.stars, at.stars * at.open, 1e-3f * at.open), "the sky or the stars do not follow the handover");
-      Check(Near(view.gain, style * (1 - at.sky) * at.open, 1e-3f * at.open) && Near(view.far, (1 - at.stars) * at.open, 1e-3f * at.open),
-            "the model or the far galaxies do not follow the handover");
+      Check(Near(view.gain, style * (1 - at.sky) * at.open, 1e-3f * at.open) && Near(view.far, style * (1 - at.stars) * at.open, 1e-3f * at.open),
+            "the model or the far galaxies do not follow the handover and the style");
       if (before[0] >= 0)
         Check(std::fabs(at.sky - before[0]) < 0.2f && std::fabs(at.stars - before[1]) < 0.2f && at.open < before[2] * 1.42f && at.open > before[2] / 1.42f,
               "a share of the handover jumps on the route");
       before[0] = at.sky, before[1] = at.stars, before[2] = at.open;
       Check(frame.target >= 0.03f - 1e-6f && frame.target <= 0.045f + 1e-6f && (at.sky > 0 || Near(frame.target, 0.03f, 1e-6f)) && (at.sky < 1 || Near(frame.target, 0.045f, 1e-6f)),
             "the camera does not expose for the galaxy as the design round set");
-      top |= at.open == OpenMost && view.far == OpenMost;
+      top |= at.open == OpenMost && Near(view.far, style * OpenMost, 1e-3f * OpenMost);
       mixed |= at.sky > 0 && at.sky < 1;
       if (view.gain == 0) continue;
       Check(Near(Length(view.x), 1) && Near(Length(view.y), 1) && Near(Length(view.z), 1) && Near(Dot(view.x, view.y), 0) && Near(Dot(view.x, view.z), 0)
