@@ -56,6 +56,7 @@ expected = {
     "stars.bin": ((value("Stars"), value("StarStride"), 0), value("Stars") * value("StarStride")),
     "sky.bin": ((value("Face"), value("Face"), 3), 6 * value("Face") ** 2 * 3),
     "noise.bin": ((value("NoiseWidth"), value("NoiseHeight"), 1), value("NoiseWidth") * value("NoiseHeight")),
+    "geodesic.bin": ((value("GeoWidth"), value("GeoHeight"), 2), value("GeoWidth") * value("GeoHeight") * 2),
     "planet.bin": ((value("PlanetWidth"), value("PlanetHeight"), 3), value("PlanetWidth") * value("PlanetHeight") * 3),
     "rings.bin": ((value("RingCount"), 1, 4), value("RingCount") * 4),
     "moon.bin": ((value("MoonWidth"), value("MoonHeight"), 3), value("MoonWidth") * value("MoonHeight") * 3),

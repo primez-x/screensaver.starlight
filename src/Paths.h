@@ -45,4 +45,14 @@ struct OrbitTable
   double shadow = 0, widest = 0, span = 0;
 };
 OrbitTable Orbit(const CameraState& camera, int rows = 1024, int cols = 1024);
+// 1D per-frame phase table along the look angle for the static universal geodesic texture:
+// 2 * halfCount entries of 4 floats (turn, offset, bCoord, invPhiScale).
+// Left half covers [0, shadow) with quadratic spacing toward shadow; right half covers [shadow + first, widest] log-spaced.
+struct PhaseTable
+{
+  std::vector<float> data;
+  int halfCount = 0;
+  double shadow = 0, widest = 0, first = 1e-7;
+};
+PhaseTable CameraPhases(const CameraState& camera, int halfCount = 512);
 }

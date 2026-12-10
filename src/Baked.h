@@ -5,6 +5,9 @@ namespace starlight::baked
 inline constexpr unsigned Magic = 0x32444C53;
 inline constexpr float Focal = 1662.768775f;          // pixels per radian at 1920 x 1080
 inline constexpr float DiskInner = 6.0f, DiskOuter = 32.0f;
+inline constexpr int GeoWidth = 256, GeoHeight = 256;
+inline constexpr float GeoMaxB = 36.0f, GeoBScale = 10.0f;
+inline constexpr float GeoPhiAmp = 2.65f, GeoPhiSoft = 12.0f;
 inline constexpr int NoiseWidth = 4096, NoiseHeight = 512;
 inline constexpr float NoiseGain = 8.0f, SkyMax = 0.32f;
 inline constexpr int Face = 1024, Stars = 160116, StarStride = 24;

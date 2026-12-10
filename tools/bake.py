@@ -35,6 +35,9 @@ MAGIC = 0x32444C53                     # "SLD2"
 FOV = math.radians(60.0)               # horizontal field of view
 FOCAL = 960 / math.tan(FOV / 2)        # pixels per radian at 1920 x 1080
 R_IN, R_OUT = 6.0, 32.0                # disk edges in hole masses
+GEO_WIDTH, GEO_HEIGHT = 256, 256       # universal Schwarzschild geodesic table (b_coord, phi_coord) -> 1 / radius
+GEO_MAX_B, GEO_B_SCALE = 36.0, 10.0    # impact parameter range [0, GEO_MAX_B] mapped smoothly by b / (b + GEO_B_SCALE)
+GEO_PHI_AMP, GEO_PHI_SOFT = 2.65, 12.0 # smooth phase scale phi_scale(b) = amp * b / sqrt(b^2 + soft)
 NOISE = (4096, 512)
 NOISE_GAIN = 8.0                       # texture value t decodes to NOISE_GAIN * t * t
 FACE = 1024
@@ -366,6 +369,42 @@ def gas_texture(rc, seed=7):
     return np.clip(np.round(np.sqrt(linear / NOISE_GAIN) * 255), 0, 255).astype(np.uint8)
 
 
+def geodesic_table():
+    """Camera-independent Schwarzschild geodesic table u(xi, eta) as FP16 (GEO_HEIGHT x GEO_WIDTH).
+
+    xi in [0, 1] maps impact parameter b in [0, GEO_MAX_B] via (b / (b + GEO_B_SCALE)) / (max / (max + scale)).
+    eta in [0, 1] maps angle from infinity phi in [0, phi_scale(b)], smooth across the critical impact parameter.
+    """
+    table = np.zeros((GEO_HEIGHT, GEO_WIDTH), np.float32)
+    norm_b = GEO_MAX_B / (GEO_MAX_B + GEO_B_SCALE)
+    f_ode = lambda x: 3.0 * x * x - x
+    for ix in range(GEO_WIDTH):
+        xi = ix / (GEO_WIDTH - 1)
+        t = xi * norm_b
+        b = GEO_B_SCALE * t / (1.0 - t)
+        if b < 1e-7:
+            table[:, ix] = np.minimum(np.linspace(0.0, GEO_PHI_AMP / math.sqrt(GEO_PHI_SOFT), GEO_HEIGHT), 0.5)
+            continue
+        ps = GEO_PHI_AMP * b / math.sqrt(b * b + GEO_PHI_SOFT)
+        u, v = 0.0, 1.0 / b
+        sub = 32
+        dh = (ps / (GEO_HEIGHT - 1)) / sub
+        capped = False
+        for iy in range(1, GEO_HEIGHT):
+            for _ in range(sub):
+                if not capped:
+                    k1u, k1v = v, f_ode(u)
+                    k2u, k2v = v + 0.5 * dh * k1v, f_ode(u + 0.5 * dh * k1u)
+                    k3u, k3v = v + 0.5 * dh * k2v, f_ode(u + 0.5 * dh * k2u)
+                    k4u, k4v = v + dh * k3v, f_ode(u + dh * k3u)
+                    u += (dh / 6.0) * (k1u + 2.0 * k2u + 2.0 * k3u + k4u)
+                    v += (dh / 6.0) * (k1v + 2.0 * k2v + 2.0 * k3v + k4v)
+                    if u > 0.5 or not math.isfinite(u):
+                        capped, u = True, 0.5
+            table[iy, ix] = min(max(u, 0.0), 0.5)
+    return table.astype("<f2")
+
+
 # ------------------------------------------------------------------ ringed planet
 
 def noise1d(count, seed, beta=1.6, low=2):
@@ -583,6 +622,9 @@ namespace starlight::baked
 inline constexpr unsigned Magic = 0x{MAGIC:08X};
 inline constexpr float Focal = {FOCAL:.6f}f;          // pixels per radian at 1920 x 1080
 inline constexpr float DiskInner = {R_IN:.1f}f, DiskOuter = {R_OUT:.1f}f;
+inline constexpr int GeoWidth = {GEO_WIDTH}, GeoHeight = {GEO_HEIGHT};
+inline constexpr float GeoMaxB = {GEO_MAX_B:.1f}f, GeoBScale = {GEO_B_SCALE:.1f}f;
+inline constexpr float GeoPhiAmp = {GEO_PHI_AMP:.2f}f, GeoPhiSoft = {GEO_PHI_SOFT:.1f}f;
 inline constexpr int NoiseWidth = {NOISE[0]}, NoiseHeight = {NOISE[1]};
 inline constexpr float NoiseGain = {NOISE_GAIN:.1f}f, SkyMax = {SKY_MAX:.2f}f;
 inline constexpr int Face = {FACE}, Stars = {star_count}, StarStride = 24;
@@ -633,7 +675,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cosmos", type=Path, default=ROOT.parent / "skin.starlight/tools")
     parser.add_argument("--data", type=Path, required=True)
-    parser.add_argument("--only", nargs="*", default=[], help="stars, sky, gas, planet, nebula, galaxy, glyphs")
+    parser.add_argument("--only", nargs="*", default=[], help="stars, sky, gas, geo, planet, nebula, galaxy, glyphs")
     args = parser.parse_args()
     sys.path.insert(0, str(args.cosmos))
     import render_cosmos as rc
@@ -649,6 +691,8 @@ def main():
         write("sky.bin", (FACE, FACE, 3), sky_cube(rc, args.data / "milkyway_2020_4k.exr"), paeth_shape=(6 * FACE, FACE, 3))
     if wanted("gas"):
         write("noise.bin", (NOISE[0], NOISE[1], 1), gas_texture(rc), paeth_shape=(NOISE[1], NOISE[0], 1))
+    if wanted("geo"):
+        write("geodesic.bin", (GEO_WIDTH, GEO_HEIGHT, 2), geodesic_table())
     rings = ring_profile()
     if wanted("planet"):
         write("planet.bin", (PLANET[0], PLANET[1], 3), coded(giant_surface(rc)), paeth_shape=(PLANET[1], PLANET[0], 3))

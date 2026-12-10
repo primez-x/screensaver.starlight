@@ -93,32 +93,95 @@ def step_for(radius, h):
     return min(h, .04 / math.sqrt(3 / radius + 1))
 
 
+def carlson_rf(x, y, z):
+    """Symmetric elliptic integral of the first kind R_F(x, y, z) to double precision."""
+    for _ in range(24):
+        sx, sy, sz = math.sqrt(x), math.sqrt(y), math.sqrt(z)
+        lam = sx * sy + sy * sz + sz * sx
+        x, y, z = 0.25 * (x + lam), 0.25 * (y + lam), 0.25 * (z + lam)
+        ave = (x + y + z) / 3.0
+        dx, dy, dz = (ave - x) / ave, (ave - y) / ave, (ave - z) / ave
+        if max(abs(dx), abs(dy), abs(dz)) < 1e-4:
+            e2 = dx * dy - dz * dz
+            e3 = dx * dy * dz
+            return (1.0 - e2 / 10.0 + e3 / 14.0 + e2 * e2 / 24.0 - 3.0 * e2 * e3 / 44.0) / math.sqrt(ave)
+    return 1.0 / math.sqrt((x + y + z) / 3.0)
+
+
+def _scatter_roots(b):
+    """Three real roots u1 < 0 < u2 < 1/3 < u3 < 1/2 of 2 u^3 - u^2 + 1/b^2 = 0 for b > BC."""
+    c = 1.0 / (b * b)
+    if c < 1e-4:
+        u2 = 1.0 / b + 1.0 / (b * b)
+        for _ in range(4):
+            u2 -= (2.0 * u2**3 - u2**2 + c) / (6.0 * u2**2 - 2.0 * u2)
+    else:
+        psi = math.acos(max(-1.0, min(1.0, 1.0 - 54.0 * c))) / 3.0
+        u2 = 1.0 / 6.0 - math.cos(psi + PI / 3.0) / 3.0
+        for _ in range(2):
+            df = 6.0 * u2**2 - 2.0 * u2
+            if abs(df) > 1e-15:
+                u2 -= (2.0 * u2**3 - u2**2 + c) / df
+    q = 0.5 - u2
+    u3 = 0.5 * (q + math.sqrt(max(0.0, q * (q + 4.0 * u2))))
+    return -(u2 * q) / u3, u2, u3
+
+
+def _phi_scatter_turn(u1, u2, u3, u):
+    """Integral from u to u2 of dt / sqrt(2 t^3 - t^2 + 1/b^2) for 0 <= u <= u2."""
+    if u >= u2:
+        return 0.0
+    return math.sqrt(2.0 * (u2 - u)) * carlson_rf((u3 - u2) * (u2 - u1), (u3 - u) * (u2 - u1), (u - u1) * (u3 - u2))
+
+
+def _phi_plunge(b, u):
+    """Integral from 0 to u of dt / sqrt(2 t^3 - t^2 + 1/b^2) for 0 < b < BC."""
+    if u <= 0.0:
+        return 0.0
+    if b < 1e-9:
+        return b * u
+    c = 1.0 / (b * b)
+    psi = math.acosh(max(1.0, 54.0 * c - 1.0)) / 3.0
+    u1 = 1.0 / 6.0 - math.cosh(psi) / 3.0
+    for _ in range(3):
+        u1 -= (2.0 * u1**3 - u1**2 + c) / (6.0 * u1**2 - 2.0 * u1)
+    p = 0.25 - 0.5 * u1
+    q2 = (6.0 * u1 + 1.0) * (2.0 * u1 - 1.0) / 16.0
+    H = math.sqrt(u1 * (3.0 * u1 - 1.0))
+    one_minus_m = q2 / (2.0 * H * (H + p - u1))
+
+    def ellip_f(s):
+        sin_a = 2.0 * math.sqrt(H * s) / (H + s)
+        cos_a = (H - s) / (H + s)
+        cos2 = cos_a * cos_a
+        acute = sin_a * carlson_rf(cos2, cos2 + one_minus_m * sin_a * sin_a, 1.0)
+        return acute if s <= H else 2.0 * carlson_rf(0.0, one_minus_m, 1.0) - acute
+
+    return (ellip_f(u - u1) - ellip_f(-u1)) / math.sqrt(2.0 * H)
+
+
 def bend_table(state, count=1024, first=1e-6, h=.004, turns=4.0):
     """Sky angle (from the hole direction) seen at image angle alpha, for alpha log-spaced from the shadow edge to pi."""
     radius = state[0]
+    u_cam = 1.0 / radius
     shadow = shadow_angle(state)
     alpha = shadow + np.exp(math.log(first) + np.linspace(0, 1, count) * (math.log(PI - shadow) - math.log(first)))
     alpha[-1] = PI
-    b, v, gain, ok = rays(alpha, state)
-    u = np.full(count, 1 / radius)
+    b_arr, v_arr, gain, ok_arr = rays(alpha, state)
     limit = PI + turns * PI
-    h = step_for(radius, h)
     escape = np.full(count, limit)
-    live = ok.copy()
-    with np.errstate(over='ignore', invalid='ignore', divide='ignore'):
-        # A ray that points almost straight away from the hole escapes inside the first step: take the straight line.
-        fast = live & (v < 0) & (u < -2 * h * v)
-        escape[fast] = (u / -v)[fast]
-        live &= ~fast
-        phi = 0.0
-        while live.any() and phi < limit:
-            nu, nv = rk4(u, v, h)
-            out = live & (nu <= 0)
-            escape[out] = phi + h * u[out] / (u[out] - nu[out])
-            dead = live & (nv > 0) & (nu > 1 / 3)      # inward inside the photon sphere: no way out
-            live &= ~(out | dead)
-            u, v = np.where(live, nu, u), np.where(live, nv, v)
-            phi += h
+    for i in range(count):
+        if not ok_arr[i]:
+            continue
+        b, v = float(b_arr[i]), float(v_arr[i])
+        if b <= BC:
+            if v < 0.0:
+                escape[i] = 0.0 if b < 1e-9 else min(_phi_plunge(b, u_cam), limit)
+        elif u_cam < 1.0 / 3.0:
+            u1, u2, u3 = _scatter_roots(b)
+            turn = _phi_scatter_turn(u1, u2, u3, 0.0)
+            to_turn = _phi_scatter_turn(u1, u2, u3, u_cam)
+            escape[i] = min(turn - to_turn if v < 0.0 else turn + to_turn, limit)
     return alpha, PI - escape, gain, shadow, first
 
 
@@ -141,13 +204,21 @@ def image_table(alpha, beta, gain, count=2048, cap=60.0):
 
 def widest_angle(state, reach):
     """Largest look angle at which a path can still come within `reach` of the hole; pi for a camera inside that radius."""
-    radius = state[0]
+    radius, beta, w, _ = state
     if radius <= reach + 1:
         return PI
     shadow = shadow_angle(state)
-    alpha = np.linspace(shadow, PI / 2, 20000)
-    b = rays(alpha, state)[0]
-    return float(np.interp(reach, b, alpha)) if b[-1] > reach else PI
+    if float(rays(np.array([PI / 2]), state)[0][0]) <= reach:
+        return PI
+    tangent = math.acos(max(-1.0, min(1.0, (beta - w) / (1.0 - beta * w))))
+    low, high = shadow, min(PI / 2, tangent)
+    for _ in range(64):
+        mid = 0.5 * (low + high)
+        if float(rays(np.array([mid]), state)[0][0]) < reach:
+            low = mid
+        else:
+            high = mid
+    return 0.5 * (low + high)
 
 
 def orbit_table(state, rows=1024, cols=1024, span=3.05 * PI, sub=2, reach=40.0):

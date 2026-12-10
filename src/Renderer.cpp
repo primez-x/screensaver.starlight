@@ -15,7 +15,7 @@ namespace starlight
 namespace
 {
 constexpr int SceneLines = 1080;                 // the scene target has at most this many lines
-constexpr int BendCount = 1024, ImageCount = 2048, OrbitSize = 1024;
+constexpr int BendCount = 1024, ImageCount = 2048, PhaseHalf = 512;
 constexpr int MeterSize = 256;                   // power of two: smallest mipmap level holds the exact mean
 constexpr float DiskScale = 1.102f;              // disk light scale: the far view equals the disk maps of version 2.0.0
 // Largest light of one star before the hole bends that light. A star that the route passes must not flash; the members
@@ -49,53 +49,6 @@ constexpr float Pi = 3.14159265f;
 // Glow of bright light: four blurred copies of the scene. Target size divisor, blur sigma in 1080p pixels, weight.
 struct GlowLevel { int scale; float sigma, weight; };
 constexpr GlowLevel Glow[4] = {{2, 3.7f, 0.10f}, {4, 15.75f, 0.05f}, {16, 52.5f, 0.03f}, {32, 147.0f, 0.012f}};
-// Light of gas of unit brightness on a circular orbit at 1 / radius `u`, before the shift of the light: the flux of
-// a thin disk with soft edges. Keep equal to gasLight() in lens_disk.frag.
-double GasLight(double u)
-{
-  const double inner = baked::DiskInner, outer = baked::DiskOuter;
-  if (u < 1 / (outer + 1) || u > 1 / (inner - 0.5)) return 0;
-  const double r = 1 / u, held = std::max(r, inner);
-  const auto smooth = [](double low, double high, double x)
-  {
-    const double t = std::clamp((x - low) / (high - low), 0.0, 1.0);
-    return t * t * (3 - 2 * t);
-  };
-  const double flux = r > inner ? (1 - std::sqrt(inner / held)) / (held * held * held) / 2.63e-4 : 0;
-  return flux * smooth(inner, inner + 0.8, r) * (1 - smooth(outer - 6.5, outer, r));
-}
-
-// Running integrals of the disk light along the look angle, on the grid of the orbit table: the lit gas, the light,
-// the light to the power 1.5, and that power times the radius. A ring of disk light thinner than a pixel takes the
-// cover and the light from the difference of two entries. The rows have the look angles of Orbit() in Paths.cpp.
-std::vector<float> RingSums(const OrbitTable& orbit)
-{
-  std::vector<float> sums(static_cast<size_t>(orbit.rows) * orbit.cols * 4);
-  std::vector<double> look(orbit.rows);
-  for (int row = 0; row < orbit.rows; ++row)
-  {
-    const double s = 2 * (row * (1.0 / (orbit.rows - 1))) - 1;
-    look[row] = std::clamp(orbit.shadow + s * s * s * (s < 0 ? orbit.shadow : orbit.widest - orbit.shadow), 0.0, static_cast<double>(Pi));
-  }
-  const double low = 1 / (baked::DiskOuter + 1.0), high = 1 / (baked::DiskInner - 0.5);
-  for (int col = 0; col < orbit.cols; ++col)
-  {
-    double total[4] = {}, before[4] = {};
-    for (int row = 0; row < orbit.rows; ++row)
-    {
-      const double u = orbit.u[static_cast<size_t>(row) * orbit.cols + col], light = GasLight(u), power = light * std::sqrt(light);
-      const double now[4] = {light > 0 ? 1.0 : 0.0, light, power, power / std::clamp(u, low, high)};
-      float* out = &sums[(static_cast<size_t>(row) * orbit.cols + col) * 4];
-      for (int n = 0; n < 4; ++n)
-      {
-        if (row > 0) total[n] += 0.5 * (before[n] + now[n]) * (look[row] - look[row - 1]);
-        out[n] = static_cast<float>(total[n]);
-        before[n] = now[n];
-      }
-    }
-  }
-  return sums;
-}
 
 void Bind(int location, int unit, GLenum target, unsigned texture)
 {
@@ -367,9 +320,10 @@ bool Renderer::Init(const std::string& dataFolder)
   Release();
   m_error.clear();
   glGetIntegerv(GL_FRAMEBUFFER_BINDING, &m_screen);
-  std::vector<unsigned char> stars, sky, noise, atlas, planet, rings, moon, clouds, column, map, far;
+  std::vector<unsigned char> stars, sky, noise, geo, atlas, planet, rings, moon, clouds, column, map, far;
   unsigned starHeader[3] = {baked::Stars, baked::StarStride, 0}, skyHeader[3] = {baked::Face, baked::Face, 3};
-  unsigned noiseHeader[3] = {baked::NoiseWidth, baked::NoiseHeight, 1}, atlasHeader[3] = {baked::AtlasWidth, baked::AtlasHeight, baked::AtlasChannels};
+  unsigned noiseHeader[3] = {baked::NoiseWidth, baked::NoiseHeight, 1}, geoHeader[3] = {baked::GeoWidth, baked::GeoHeight, 2};
+  unsigned atlasHeader[3] = {baked::AtlasWidth, baked::AtlasHeight, baked::AtlasChannels};
   unsigned planetHeader[3] = {baked::PlanetWidth, baked::PlanetHeight, 3}, ringHeader[3] = {baked::RingCount, 1, 4};
   unsigned moonHeader[3] = {baked::MoonWidth, baked::MoonHeight, 3};
   unsigned cloudHeader[3] = {baked::CloudSize, baked::CloudSize, 3}, columnHeader[3] = {baked::NebulaSize, baked::NebulaSize, 1};
@@ -379,6 +333,7 @@ bool Renderer::Init(const std::string& dataFolder)
   if (!Load(dataFolder + "stars.bin", starHeader, stars, static_cast<size_t>(baked::Stars) * baked::StarStride)
       || !Load(dataFolder + "sky.bin", skyHeader, sky, static_cast<size_t>(6) * baked::Face * baked::Face * 3)
       || !Load(dataFolder + "noise.bin", noiseHeader, noise, static_cast<size_t>(baked::NoiseWidth) * baked::NoiseHeight)
+      || !Load(dataFolder + "geodesic.bin", geoHeader, geo, static_cast<size_t>(baked::GeoWidth) * baked::GeoHeight * 2)
       || !Load(dataFolder + "glyphs.bin", atlasHeader, atlas, static_cast<size_t>(baked::AtlasWidth) * baked::AtlasHeight * baked::AtlasChannels)
       || !Load(dataFolder + "planet.bin", planetHeader, planet, static_cast<size_t>(baked::PlanetWidth) * baked::PlanetHeight * 3)
       || !Load(dataFolder + "rings.bin", ringHeader, rings, static_cast<size_t>(baked::RingCount) * 4)
@@ -460,8 +415,8 @@ bool Renderer::Init(const std::string& dataFolder)
   glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
   m_bend = Texture2D(GL_R32F, BendCount, 1, GL_RED, GL_FLOAT, nullptr, false, false);
   m_images = Texture2D(GL_RGBA32F, ImageCount, 2, GL_RGBA, GL_FLOAT, nullptr, false, false);
-  m_orbit = Texture2D(GL_R32F, OrbitSize, OrbitSize, GL_RED, GL_FLOAT, nullptr, false, false);
-  m_rings = Texture2D(GL_RGBA32F, OrbitSize, OrbitSize, GL_RGBA, GL_FLOAT, nullptr, false, false);
+  m_geo = Texture2D(GL_R16F, baked::GeoWidth, baked::GeoHeight, GL_RED, GL_HALF_FLOAT, geo.data(), false, false);
+  m_phase = Texture2D(GL_RGBA32F, 2 * PhaseHalf, 1, GL_RGBA, GL_FLOAT, nullptr, false, false);
   m_packed.texture = Texture2D(GL_RGBA8, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, nullptr, false, false);
   glGenFramebuffers(1, &m_packed.buffer);
   glBindFramebuffer(GL_FRAMEBUFFER, m_packed.buffer);
@@ -481,7 +436,7 @@ bool Renderer::Init(const std::string& dataFolder)
 void Renderer::Release()
 {
   const unsigned buffers[] = {m_quadBuffer, m_starBuffer, m_bodyBuffer, m_textBuffer, m_farBuffer, m_reads[0], m_reads[1]};
-  const unsigned textures[] = {m_cube, m_noise, m_atlas, m_bend, m_images, m_orbit, m_planetMap, m_ringMap, m_moonMap, m_clouds, m_column, m_map, m_rings};
+  const unsigned textures[] = {m_cube, m_noise, m_atlas, m_bend, m_images, m_geo, m_phase, m_planetMap, m_ringMap, m_moonMap, m_clouds, m_column, m_map};
   glDeleteBuffers(7, buffers);
   glDeleteTextures(13, textures);
   m_uniforms.clear();
@@ -500,8 +455,8 @@ void Renderer::Release()
     *program = 0;
   }
   m_quadBuffer = m_starBuffer = m_bodyBuffer = m_textBuffer = m_farBuffer = m_reads[0] = m_reads[1] = 0;
-  m_cube = m_noise = m_atlas = m_bend = m_images = m_orbit = m_planetMap = m_ringMap = m_moonMap = m_clouds = m_column = m_map = m_rings = 0;
-  m_tableRadius = m_tableSpeed = 0;
+  m_cube = m_noise = m_atlas = m_bend = m_images = m_geo = m_phase = m_planetMap = m_ringMap = m_moonMap = m_clouds = m_column = m_map = 0;
+  m_tableRadius = m_tableSpeed = m_phaseRadius = m_phaseSpeed = 0;
   m_exposure = 1, m_mean = 0, m_frames = 0;
   m_ready = false;
 }
@@ -509,23 +464,39 @@ void Renderer::Release()
 // The light path tables for the camera of this frame. The tables stay while the camera state stays.
 void Renderer::Lens(const HoleView& hole)
 {
-  if (hole.radius == m_tableRadius && hole.speed == m_tableSpeed) return;
+  const bool needBend = hole.radius != m_tableRadius || hole.speed != m_tableSpeed;
+  const bool needPhase = hole.disk > 0 && (hole.radius != m_phaseRadius || hole.speed != m_phaseSpeed);
+  if (!needBend && !needPhase) return;
   const CameraState camera = Moving(hole.radius, hole.speed);
-  const BendTable bend = Bend(camera, BendCount);
-  const std::vector<float> angles(bend.angle.begin(), bend.angle.end()), images = StarImages(bend, ImageCount);
-  const OrbitTable orbit = Orbit(camera, OrbitSize, OrbitSize);
   m_camera = camera;
-  glBindTexture(GL_TEXTURE_2D, m_bend);
-  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, BendCount, 1, GL_RED, GL_FLOAT, angles.data());
-  glBindTexture(GL_TEXTURE_2D, m_images);
-  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ImageCount, 2, GL_RGBA, GL_FLOAT, images.data());
-  glBindTexture(GL_TEXTURE_2D, m_orbit);
-  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, OrbitSize, OrbitSize, GL_RED, GL_FLOAT, orbit.u.data());
-  glBindTexture(GL_TEXTURE_2D, m_rings);
-  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, OrbitSize, OrbitSize, GL_RGBA, GL_FLOAT, RingSums(orbit).data());
-  m_shadow = static_cast<float>(bend.shadow), m_first = static_cast<float>(bend.first);
-  m_widest = static_cast<float>(orbit.widest), m_span = static_cast<float>(orbit.span);
-  m_tableRadius = hole.radius, m_tableSpeed = hole.speed;
+  if (needBend)
+  {
+    const BendTable bend = Bend(camera, BendCount);
+    const std::vector<float> angles(bend.angle.begin(), bend.angle.end()), images = StarImages(bend, ImageCount);
+    glBindTexture(GL_TEXTURE_2D, m_bend);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, BendCount, 1, GL_RED, GL_FLOAT, angles.data());
+    glBindTexture(GL_TEXTURE_2D, m_images);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ImageCount, 2, GL_RGBA, GL_FLOAT, images.data());
+    m_shadow = static_cast<float>(bend.shadow), m_first = static_cast<float>(bend.first);
+    float maxShift = 0.0f, maxSec = 0.0f;
+    for (int i = 0; i < ImageCount; ++i)
+    {
+      const float t = static_cast<float>(i) / (ImageCount - 1), source = Pi * t * t;
+      maxShift = std::max(maxShift, std::fabs(images[i * 4] - source));
+      maxSec = std::max(maxSec, images[i * 4 + 2]);
+    }
+    m_maxPrimaryShift = maxShift;
+    m_maxSecondaryAngle = maxSec;
+    m_tableRadius = hole.radius, m_tableSpeed = hole.speed;
+  }
+  if (needPhase)
+  {
+    const PhaseTable phase = CameraPhases(camera, PhaseHalf);
+    glBindTexture(GL_TEXTURE_2D, m_phase);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 2 * PhaseHalf, 1, GL_RGBA, GL_FLOAT, phase.data.data());
+    m_widest = static_cast<float>(phase.widest), m_phaseFirst = static_cast<float>(phase.first);
+    m_phaseRadius = hole.radius, m_phaseSpeed = hole.speed;
+  }
 }
 
 // One quad over the whole viewport.
@@ -785,10 +756,32 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     }
     else
     {
-      for (int second = 0; second <= 1; ++second)
+      // Primary pass: conservative frustum cull expanded by max lensing deflection when deflection fits inside a cone.
+      const float fovX = std::atan(tanX), fovY = std::atan(tanY), fovDiag = std::atan(std::sqrt(tanX * tanX + tanY * tanY));
+      const float padX = fovX + m_maxPrimaryShift + 0.04f, padY = fovY + m_maxPrimaryShift + 0.04f;
+      const bool cullPrimary = padX < 1.35f && padY < 1.35f;
+      const float cosPX = std::cos(padX), sinPX = std::sin(padX), cosPY = std::cos(padY), sinPY = std::sin(padY);
+      const float holeDot = std::clamp(Dot(toHole, frame.forward), -1.0f, 1.0f);
+      const bool drawSecondary = std::acos(holeDot) <= fovDiag + m_maxSecondaryAngle + 0.04f;
+      for (int second = 0; second <= (drawSecondary ? 1 : 0); ++second)
       {
         glUniform4f(At(m_field, "uPass"), static_cast<float>(second), starGain, m_shadow, 1.0f);
-        if (settings.deep)
+        if (second == 0 && cullPrimary)
+        {
+          for (int i = 0; i < baked::BucketCount; ++i)
+          {
+            const baked::StarBucket& b = baked::StarBuckets[i];
+            const int drawCount = settings.deep ? b.count : b.quietCount;
+            if (drawCount <= 0) continue;
+            const Vec3 p{b.cx - frame.eye.x, b.cy - frame.eye.y, b.cz - frame.eye.z};
+            const float z = Dot(p, frame.forward);
+            if (z + b.radius <= 0 && std::fabs(Dot(p, frame.right)) * cosPX - z * sinPX > b.radius) continue;
+            const float x = std::fabs(Dot(p, frame.right)), y = std::fabs(Dot(p, frame.up));
+            if (x * cosPX - z * sinPX > b.radius || y * cosPY - z * sinPY > b.radius) continue;
+            glDrawArrays(GL_POINTS, b.start, drawCount);
+          }
+        }
+        else if (settings.deep)
           glDrawArrays(GL_POINTS, 0, baked::Stars);
         else
           for (int i = 0; i < baked::BucketCount; ++i)
@@ -803,32 +796,40 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     // 3. The far half of the jet burst, behind the disk.
     if (jet) beam(-1);
 
-    // 4. The disk over the sky and the stars. Far away the disk gives way to one point of light.
-    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    looking(m_disk);
-    vec3(m_disk, "uDiskX", hole.x);
-    vec3(m_disk, "uDiskY", hole.y);
-    vec3(m_disk, "uDiskN", hole.normal);
-    glUniform4f(At(m_disk, "uRows"), m_shadow, m_widest, 1 / m_span, 0);
-    for (int k = 0; k < 2; ++k)
-      glUniform4f(At(m_disk, k ? "uFlow1" : "uFlow0"), hole.flow[k].turns, hole.flow[k].offset, hole.flow[k].weight, hole.flow[k].contrast);
-    std::array<float, 16> spots{};
-    const int spotCount = std::clamp(hole.spotCount, 0, 4);
-    for (int i = 0; i < spotCount; ++i)
+    // 4. The disk over the sky and the stars. Conservative lensed scissor box clips far-disk views.
+    const bool scissored = m_widest < 1.35f;
+    if (!scissored || boxed(hole.direction, std::sin(std::min(m_widest + 0.008f, 1.45f))))
     {
-      const Spot& spot = hole.spots[i];
-      spots[i * 4] = spot.azimuth, spots[i * 4 + 1] = spot.radius, spots[i * 4 + 2] = spot.gain;
-      spots[i * 4 + 3] = 1 / (2 * spot.size * spot.size);
+      if (scissored) glEnable(GL_SCISSOR_TEST);
+      glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+      looking(m_disk);
+      vec3(m_disk, "uDiskX", hole.x);
+      vec3(m_disk, "uDiskY", hole.y);
+      vec3(m_disk, "uDiskN", hole.normal);
+      const float logFirst = std::log(m_phaseFirst);
+      const float spanR = std::max(m_widest - m_shadow, 2.0f * m_phaseFirst);
+      glUniform4f(At(m_disk, "uRows"), m_shadow, m_widest, logFirst, 1.0f / (std::log(spanR) - logFirst));
+      for (int k = 0; k < 2; ++k)
+        glUniform4f(At(m_disk, k ? "uFlow1" : "uFlow0"), hole.flow[k].turns, hole.flow[k].offset, hole.flow[k].weight, hole.flow[k].contrast);
+      std::array<float, 16> spots{};
+      const int spotCount = std::clamp(hole.spotCount, 0, 4);
+      for (int i = 0; i < spotCount; ++i)
+      {
+        const Spot& spot = hole.spots[i];
+        spots[i * 4] = spot.azimuth, spots[i * 4 + 1] = spot.radius, spots[i * 4 + 2] = spot.gain;
+        spots[i * 4 + 3] = 1 / (2 * spot.size * spot.size);
+      }
+      glUniform4fv(At(m_disk, "uSpot"), 4, spots.data());
+      glUniform1i(At(m_disk, "uSpots"), spotCount);
+      glUniform4f(At(m_disk, "uDisk"), baked::DiskInner, baked::DiskOuter, baked::NoiseGain, DiskScale);
+      glUniform3fv(At(m_disk, "uTint"), 1, settings.accent.data());
+      glUniform2f(At(m_disk, "uLevel"), hole.activity, frame.fade * hole.disk);
+      Bind(At(m_disk, "uGeo"), 0, GL_TEXTURE_2D, m_geo);
+      Bind(At(m_disk, "uNoise"), 1, GL_TEXTURE_2D, m_noise);
+      Bind(At(m_disk, "uPhase"), 2, GL_TEXTURE_2D, m_phase);
+      Quad();
+      if (scissored) glDisable(GL_SCISSOR_TEST);
     }
-    glUniform4fv(At(m_disk, "uSpot"), 4, spots.data());
-    glUniform1i(At(m_disk, "uSpots"), spotCount);
-    glUniform4f(At(m_disk, "uDisk"), baked::DiskInner, baked::DiskOuter, baked::NoiseGain, DiskScale);
-    glUniform3fv(At(m_disk, "uTint"), 1, settings.accent.data());
-    glUniform2f(At(m_disk, "uLevel"), hole.activity, frame.fade * hole.disk);
-    Bind(At(m_disk, "uOrbit"), 0, GL_TEXTURE_2D, m_orbit);
-    Bind(At(m_disk, "uNoise"), 1, GL_TEXTURE_2D, m_noise);
-    Bind(At(m_disk, "uRings"), 2, GL_TEXTURE_2D, m_rings);
-    Quad();
 
     // 5. The near half of the jet burst.
     glBlendFunc(GL_ONE, GL_ONE);

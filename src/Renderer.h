@@ -49,15 +49,15 @@ private:
   int m_screen = 0;
   Target m_scene, m_cloud[2], m_glow[4][2], m_meter, m_packed;  // m_cloud: a cloud marches at half the size of the scene
   unsigned m_quadBuffer = 0, m_starBuffer = 0, m_bodyBuffer = 0, m_textBuffer = 0, m_farBuffer = 0, m_reads[2] = {};
-  unsigned m_cube = 0, m_noise = 0, m_atlas = 0, m_bend = 0, m_images = 0, m_orbit = 0, m_planetMap = 0, m_ringMap = 0, m_moonMap = 0;
+  unsigned m_cube = 0, m_noise = 0, m_atlas = 0, m_bend = 0, m_images = 0, m_geo = 0, m_phase = 0, m_planetMap = 0, m_ringMap = 0, m_moonMap = 0;
   unsigned m_clouds = 0, m_column = 0;       // volumes of the nebula: cloud noise and gas column
   unsigned m_map = 0;                        // top view of the galaxy
-  unsigned m_rings = 0;                      // running integrals of the disk light, on the grid of m_orbit
-  // The light path tables in m_bend, m_images and m_orbit hold the camera state `m_camera`.
-  // `m_tableRadius` and `m_tableSpeed` are the frame values that made that state; 0 before the first hole.
+  // The light path tables in m_bend and m_images hold the camera state `m_camera`; m_phase holds disk phases lazily.
+  // `m_tableRadius`/`m_tableSpeed` and `m_phaseRadius`/`m_phaseSpeed` track the last uploaded camera state; 0 before first hole.
   CameraState m_camera{};
-  double m_tableRadius = 0, m_tableSpeed = 0;
-  float m_shadow = 0, m_first = 0, m_widest = 0, m_span = 1;
+  double m_tableRadius = 0, m_tableSpeed = 0, m_phaseRadius = 0, m_phaseSpeed = 0;
+  float m_shadow = 0, m_first = 0, m_widest = 0, m_phaseFirst = 1e-7;
+  float m_maxPrimaryShift = 0, m_maxSecondaryAngle = 0;
   float m_exposure = 1, m_mean = 0;
   unsigned m_frames = 0;           // frames drawn; the light meter value of a frame arrives two frames later
 };

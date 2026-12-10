@@ -1,4 +1,5 @@
 #include "Paths.h"
+#include "Baked.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -8,6 +9,97 @@ namespace
 {
 constexpr double Pi = 3.14159265358979323846;
 const double Critical = 3 * std::sqrt(3.0);        // impact parameter of the path that circles the hole
+// Symmetric elliptic integral of the first kind R_F(x, y, z) to double precision.
+double CarlsonRF(double x, double y, double z)
+{
+  for (int i = 0; i < 24; ++i)
+  {
+    const double sx = std::sqrt(x), sy = std::sqrt(y), sz = std::sqrt(z);
+    const double lam = sx * sy + sy * sz + sz * sx;
+    x = 0.25 * (x + lam);
+    y = 0.25 * (y + lam);
+    z = 0.25 * (z + lam);
+    const double ave = (x + y + z) / 3.0;
+    const double dx = (ave - x) / ave, dy = (ave - y) / ave, dz = (ave - z) / ave;
+    if (std::max({std::fabs(dx), std::fabs(dy), std::fabs(dz)}) < 1e-4)
+    {
+      const double e2 = dx * dy - dz * dz;
+      const double e3 = dx * dy * dz;
+      return (1.0 - e2 / 10.0 + e3 / 14.0 + e2 * e2 / 24.0 - 3.0 * e2 * e3 / 44.0) / std::sqrt(ave);
+    }
+  }
+  return 1.0 / std::sqrt((x + y + z) / 3.0);
+}
+// Real roots u1 < 0 < u2 < 1/3 < u3 < 1/2 of 2 u^3 - u^2 + 1/b^2 = 0 for b > Critical.
+void ScatterRoots(double b, double& u1, double& u2, double& u3)
+{
+  const double c = 1.0 / (b * b);
+  if (c < 1e-4)
+  {
+    u2 = 1.0 / b + c;
+    for (int i = 0; i < 4; ++i)
+      u2 -= (2.0 * u2 * u2 * u2 - u2 * u2 + c) / (6.0 * u2 * u2 - 2.0 * u2);
+  }
+  else
+  {
+    const double psi = std::acos(std::clamp(1.0 - 54.0 * c, -1.0, 1.0)) / 3.0;
+    u2 = 1.0 / 6.0 - std::cos(psi + Pi / 3.0) / 3.0;
+    for (int i = 0; i < 2; ++i)
+    {
+      const double df = 6.0 * u2 * u2 - 2.0 * u2;
+      if (std::fabs(df) > 1e-15) u2 -= (2.0 * u2 * u2 * u2 - u2 * u2 + c) / df;
+    }
+  }
+  const double q = 0.5 - u2;
+  u3 = 0.5 * (q + std::sqrt(std::max(0.0, q * (q + 4.0 * u2))));
+  u1 = -(u2 * q) / u3;
+}
+// Integral from u to u2 of dt / sqrt(2 t^3 - t^2 + 1/b^2) for 0 <= u <= u2.
+double PhiScatterTurn(double u1, double u2, double u3, double u)
+{
+  if (u >= u2) return 0.0;
+  return std::sqrt(2.0 * (u2 - u)) * CarlsonRF((u3 - u2) * (u2 - u1), (u3 - u) * (u2 - u1), (u - u1) * (u3 - u2));
+}
+// Integral from 0 to u of dt / sqrt(2 t^3 - t^2 + 1/b^2) for 0 < b < Critical.
+double PhiPlunge(double b, double u)
+{
+  if (u <= 0.0) return 0.0;
+  if (b < 1e-9) return b * u;
+  const double c = 1.0 / (b * b);
+  const double psi = std::acosh(std::max(1.0, 54.0 * c - 1.0)) / 3.0;
+  double u1 = 1.0 / 6.0 - std::cosh(psi) / 3.0;
+  for (int i = 0; i < 3; ++i)
+    u1 -= (2.0 * u1 * u1 * u1 - u1 * u1 + c) / (6.0 * u1 * u1 - 2.0 * u1);
+  const double p = 0.25 - 0.5 * u1;
+  const double q2 = (6.0 * u1 + 1.0) * (2.0 * u1 - 1.0) / 16.0;
+  const double H = std::sqrt(u1 * (3.0 * u1 - 1.0));
+  const double oneMinusM = q2 / (2.0 * H * (H + p - u1));
+  const auto ellipF = [&](double s)
+  {
+    const double sinA = 2.0 * std::sqrt(H * s) / (H + s);
+    const double cosA = (H - s) / (H + s);
+    const double cos2 = cosA * cosA;
+    const double acute = sinA * CarlsonRF(cos2, cos2 + oneMinusM * sinA * sinA, 1.0);
+    return s <= H ? acute : 2.0 * CarlsonRF(0.0, oneMinusM, 1.0) - acute;
+  };
+  return (ellipF(u - u1) - ellipF(-u1)) / std::sqrt(2.0 * H);
+}
+// Swept angle from infinity (u = 0) to u along the incoming leg, smooth across Critical.
+double PhiFromInfinity(double b, double u)
+{
+  if (u <= 0.0) return 0.0;
+  if (b < 1e-9) return b * u;
+  if (b > Critical + 1e-12)
+  {
+    double u1, u2, u3;
+    ScatterRoots(b, u1, u2, u3);
+    return PhiScatterTurn(u1, u2, u3, 0.0) - PhiScatterTurn(u1, u2, u3, std::min(u, u2));
+  }
+  if (b < Critical - 1e-12) return PhiPlunge(b, u);
+  if (u >= 1.0 / 3.0) return 1e9;
+  const double s0 = std::sqrt(1.0 / 3.0), s = std::sqrt(2.0 * u + 1.0 / 3.0);
+  return std::log(((1.0 + s) * (1.0 - s0)) / ((1.0 - s) * (1.0 + s0)));
+}
 // One step of u'' = 3 u^2 - u (u = 1 / radius, by swept angle), fourth-order Runge-Kutta.
 void Step(double& u, double& v, double h)
 {
@@ -40,14 +132,18 @@ double ImageAngle(double shadow, double first, int index, int count)
 double WidestAngle(const CameraState& camera, double shadow, double reach)
 {
   if (camera.radius <= reach + 1) return Pi;
-  const int count = 20000;
-  std::vector<double> alpha(count), impact(count);
-  for (int i = 0; i < count; ++i)
+  if (Arriving(camera, Pi / 2).impact <= reach) return Pi;
+  const double tangent = std::acos(std::clamp((camera.beta - camera.w) / (1.0 - camera.beta * camera.w), -1.0, 1.0));
+  double low = shadow, high = std::min(Pi / 2, tangent);
+  for (int i = 0; i < 64; ++i)
   {
-    alpha[i] = shadow + i * ((Pi / 2 - shadow) / (count - 1));
-    impact[i] = Arriving(camera, alpha[i]).impact;
+    const double mid = 0.5 * (low + high);
+    if (Arriving(camera, mid).impact < reach)
+      low = mid;
+    else
+      high = mid;
   }
-  return impact.back() > reach ? Interpolate(reach, impact, alpha) : Pi;
+  return 0.5 * (low + high);
 }
 }
 
@@ -122,28 +218,26 @@ BendTable Bend(const CameraState& camera, int count)
   table.angle.resize(count);
   table.gain.resize(count);
   const double limit = Pi + 4 * Pi;                  // paths that wind more than two turns all read the same
-  const double h = StepFor(camera.radius, 0.004);
+  const double uCam = 1.0 / camera.radius;
   for (int i = 0; i < count; ++i)
   {
     const Arrival ray = Arriving(camera, ImageAngle(table.shadow, table.first, i, count));
-    double u = 1 / camera.radius, v = ray.slope, escape = limit;
+    double escape = limit;
     if (ray.light)
     {
-      if (v < 0 && u < -2 * h * v)
-        escape = u / -v;                               // straight away from the hole: escapes inside the first step
-      else
-        for (double swept = 0; swept < limit; swept += h)
-        {
-          double nu = u, nv = v;
-          Step(nu, nv, h);
-          if (nu <= 0)
-          {
-            escape = swept + h * u / (u - nu);
-            break;
-          }
-          if ((nv > 0 && nu > 1.0 / 3) || !std::isfinite(nu) || !std::isfinite(nv)) break;   // inward inside the photon sphere: no way out
-          u = nu, v = nv;
-        }
+      if (ray.impact <= Critical)
+      {
+        if (ray.slope < 0.0)
+          escape = ray.impact < 1e-9 ? 0.0 : std::min(PhiPlunge(ray.impact, uCam), limit);
+      }
+      else if (uCam < 1.0 / 3.0)
+      {
+        double u1, u2, u3;
+        ScatterRoots(ray.impact, u1, u2, u3);
+        const double turn = PhiScatterTurn(u1, u2, u3, 0.0);
+        const double toTurn = PhiScatterTurn(u1, u2, u3, uCam);
+        escape = std::min(ray.slope < 0.0 ? turn - toTurn : turn + toTurn, limit);
+      }
     }
     table.angle[i] = Pi - escape;
     table.gain[i] = ray.gain;
@@ -227,6 +321,88 @@ OrbitTable Orbit(const CameraState& camera, int rows, int cols)
           flying = 2;
       }
       out[col] = flying == 1 ? 2.0f : flying == 2 ? 0.0f : static_cast<float>(std::min(u, 1.5));
+    }
+  }
+  return table;
+}
+
+PhaseTable CameraPhases(const CameraState& camera, int halfCount)
+{
+  PhaseTable table;
+  table.halfCount = halfCount;
+  table.shadow = ShadowAngle(camera);
+  table.widest = WidestAngle(camera, table.shadow, 40.0);
+  table.data.resize(static_cast<size_t>(2 * halfCount) * 4, 0.0f);
+  const double uCam = 1.0 / camera.radius;
+  const double spanR = std::max(table.widest - table.shadow, 2.0 * table.first);
+  const double logFirst = std::log(table.first), logSpan = std::log(spanR) - logFirst;
+  const double maxB = baked::GeoMaxB, scaleB = baked::GeoBScale;
+  const double invNormB = (maxB + scaleB) / maxB;
+  const double phiAmp = baked::GeoPhiAmp, phiSoft = baked::GeoPhiSoft;
+  for (int idx = 0; idx < 2 * halfCount; ++idx)
+  {
+    double alpha = 0.0;
+    if (idx < halfCount)
+    {
+      const double t = idx * (1.0 / (halfCount - 1));
+      alpha = idx == halfCount - 1 ? std::max(0.0, table.shadow - 1e-9) : table.shadow * (1.0 - (1.0 - t) * (1.0 - t));
+    }
+    else
+    {
+      const int j = idx - halfCount;
+      alpha = j == halfCount - 1 ? table.widest : table.shadow + std::exp(logFirst + j * (1.0 / (halfCount - 1)) * logSpan);
+    }
+    const Arrival ray = Arriving(camera, alpha);
+    float* out = &table.data[static_cast<size_t>(idx) * 4];
+    // bCoord = -2 marks trapped / lost inside the shadow (u = 0.5); bCoord = -1 marks escaped / outside disk (u = 0).
+    if (!ray.light)
+    {
+      out[0] = 0.0f, out[1] = 0.0f, out[2] = -2.0f, out[3] = 0.0f;
+      continue;
+    }
+    const double b = ray.impact;
+    if (b > maxB)
+    {
+      out[0] = 0.0f, out[1] = 0.0f, out[2] = -1.0f, out[3] = 0.0f;
+      continue;
+    }
+    const double xi = (b / (b + scaleB)) * invNormB;
+    const double invPs = 1.0 / std::max(phiAmp * b / std::sqrt(b * b + phiSoft), 1e-6);
+    if (b > Critical + 1e-12)
+    {
+      if (uCam >= 1.0 / 3.0)
+      {
+        out[0] = 0.0f, out[1] = 0.0f, out[2] = -2.0f, out[3] = 0.0f;
+        continue;
+      }
+      double u1, u2, u3;
+      ScatterRoots(b, u1, u2, u3);
+      const double turn = PhiScatterTurn(u1, u2, u3, 0.0);
+      const double pc = turn - PhiScatterTurn(u1, u2, u3, std::min(uCam, u2));
+      out[0] = static_cast<float>(ray.slope < 0.0 ? pc : turn);
+      out[1] = static_cast<float>(ray.slope < 0.0 ? 0.0 : pc - turn);
+      out[2] = static_cast<float>(xi);
+      out[3] = static_cast<float>(invPs);
+    }
+    else if (ray.slope < 0.0)
+    {
+      const double pc = PhiFromInfinity(b, uCam);
+      out[0] = static_cast<float>(pc);
+      out[1] = 0.0f;
+      out[2] = static_cast<float>(xi);
+      out[3] = static_cast<float>(invPs);
+    }
+    else if (uCam >= 0.20)
+    {
+      out[0] = 0.0f, out[1] = 0.0f, out[2] = -2.0f, out[3] = 0.0f;
+    }
+    else
+    {
+      const double pc = PhiFromInfinity(b, uCam);
+      out[0] = 16.0f;
+      out[1] = static_cast<float>(pc - 16.0);
+      out[2] = static_cast<float>(xi);
+      out[3] = static_cast<float>(invPs);
     }
   }
   return table;
