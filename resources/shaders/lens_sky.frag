@@ -11,6 +11,7 @@ uniform vec4 uLens;                  // shadow angle, ln(first offset), 1 / ln(l
 uniform vec2 uGain;                  // display gain of the sky texture, fade
 in vec2 vNdc;
 out vec4 fragment;
+// STARLIGHT_COMMON
 // STARLIGHT_LENS
 void main()
 {
@@ -23,6 +24,12 @@ void main()
     vec3 across = d - c * uHole;
     float s = length(across);
     float image = atan(s, c);
+    // Safe interior shadow skip (> 10 px inside shadow so 2x2 quad derivatives stay valid on the boundary).
+    if (image <= uLens.x - 0.01)
+    {
+      fragment = vec4(0.0, 0.0, 0.0, 1.0);
+      return;
+    }
     if (image <= uLens.x)
       seen = 0.0;
     else
@@ -37,11 +44,11 @@ void main()
       gain = arriving(c, s).y;
     }
   }
-  // The texture holds display values. Scene light l shows as 1 - exp(-l), so l = -ln(1 - linear).
   vec3 shown = clamp(texture(uSky, source).rgb * uGain.x, 0.0, 0.98);
-  vec3 linear = mix(shown / 12.92, pow((shown + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), shown));
-  // Surface light grows with the fourth power of the energy gain. The texture holds display values,
-  // so this step and the colour shift are approximate; the geometry is exact.
-  float boost = min(gain * gain * gain * gain, 60.0);
-  fragment = vec4(shifted(-log(1.0 - linear), gain) * (boost * seen * uGain.y), 1.0);
+  vec3 linear = linearFromSrgb(shown);
+  float g2 = gain * gain;
+  float boost = min(g2 * g2, 60.0);
+  vec3 scene = -log(1.0 - linear);
+  if (abs(gain - 1.0) > 0.005) scene = shifted(scene, gain);
+  fragment = vec4(scene * (boost * seen * uGain.y), 1.0);
 }

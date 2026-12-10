@@ -119,6 +119,9 @@ void crossings(vec3 d, float look, float width, out float radius[3], out float a
   // First crossing of the disk plane, as swept angle in (0, pi].
   float first = atan(dot(uHole, uDiskN), dot(e, uDiskN));
   first += first <= 0.0 ? PI : 0.0;
+  vec3 p0 = sin(first) * e - cos(first) * uHole;
+  float az0 = atan(dot(p0, uDiskY), dot(p0, uDiskX)) / 6.2831853 + 0.5;
+  float az1 = fract(az0 + 0.5);
   float lo = max(0.0, look - 0.5 * width);
   float hi = min(PI, look + 0.5 * width);
   // Fetch the 1D camera phase once per pixel for center and both interval endpoints.
@@ -130,8 +133,7 @@ void crossings(vec3 d, float look, float width, out float radius[3], out float a
   for (int k = 0; k < 3; ++k)
   {
     float swept = first + float(k) * PI;
-    vec3 p = sin(swept) * e - cos(swept) * uHole;
-    azimuth[k] = atan(dot(p, uDiskY), dot(p, uDiskX)) / 6.2831853 + 0.5;
+    azimuth[k] = (k == 1) ? az1 : az0;
     float uMid = geoUFromPhase(phMid, swept);
     float uLo = geoUFromPhase(phLo, swept);
     float uHi = geoUFromPhase(phHi, swept);

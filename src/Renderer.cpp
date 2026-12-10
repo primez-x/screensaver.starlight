@@ -16,7 +16,7 @@ namespace
 {
 constexpr int SceneLines = 1080;                 // the scene target has at most this many lines
 constexpr int BendCount = 1024, ImageCount = 2048, PhaseHalf = 512;
-constexpr int MeterSize = 256;                   // power of two: smallest mipmap level holds the exact mean
+constexpr int MeterSize = 128;                   // power of two: smallest mipmap level holds the exact mean
 constexpr float DiskScale = 1.102f;              // disk light scale: the far view equals the disk maps of version 2.0.0
 // Largest light of one star before the hole bends that light. A star that the route passes must not flash; the members
 // of the star cluster are the sight of a stop and stand close to the camera there.
@@ -214,18 +214,18 @@ unsigned Renderer::Texture2D(int internal, int width, int height, unsigned forma
   return texture;
 }
 
-// A 16-bit float colour target of the given size. `mips` adds the smaller levels. False: the GPU cannot draw into that format.
-bool Renderer::Float(Target& target, int width, int height, bool mips, bool singleChannel)
+// A float colour target of the given size. `mips` adds the smaller levels. False: the GPU cannot draw into that format.
+bool Renderer::Float(Target& target, int width, int height, bool mips, TargetFormat targetFormat)
 {
   if (!target.texture)
   {
     glGenTextures(1, &target.texture);
     glGenFramebuffers(1, &target.buffer);
   }
-  const auto alloc = [&](int internal, unsigned format)
+  const auto alloc = [&](int internal, unsigned format, unsigned type)
   {
     glBindTexture(GL_TEXTURE_2D, target.texture);
-    glTexImage2D(GL_TEXTURE_2D, 0, internal, width, height, 0, format, GL_HALF_FLOAT, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, internal, width, height, 0, format, type, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, mips ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -236,8 +236,9 @@ bool Renderer::Float(Target& target, int width, int height, bool mips, bool sing
     return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
   };
   target.width = width, target.height = height;
-  if (singleChannel && alloc(GL_R16F, GL_RED)) return true;
-  return alloc(GL_RGBA16F, GL_RGBA);
+  if (targetFormat == TargetFormat::R16f && alloc(GL_R16F, GL_RED, GL_HALF_FLOAT)) return true;
+  if (targetFormat == TargetFormat::R11f && alloc(GL_R11F_G11F_B10F, GL_RGB, GL_UNSIGNED_INT_10F_11F_11F_REV)) return true;
+  return alloc(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT);
 }
 
 // Separable Gaussian pass using exact hardware-bilinear paired taps (matches the 33-tap kernel without shader exp()).
@@ -275,7 +276,7 @@ void Renderer::Blur(float stepX, float stepY, float sigma, float level)
   Quad();
 }
 
-void Renderer::DrawClock(const Frame& frame, const Settings& settings, const ClockText& clock)
+void Renderer::DrawClock(const Frame& frame, const Settings& settings, const ClockText& clock, bool blackSeam)
 {
   if (clock.hours.empty()) return;
   std::vector<float> digits, colon, date;
@@ -300,7 +301,7 @@ void Renderer::DrawClock(const Frame& frame, const Settings& settings, const Clo
   glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
   glUseProgram(m_glyph);
   Bind(At(m_glyph, "uAtlas"), 0, GL_TEXTURE_2D, m_atlas);
-  Bind(At(m_glyph, "uScene"), 1, GL_TEXTURE_2D, m_scene.texture);
+  Bind(At(m_glyph, "uScene"), 1, GL_TEXTURE_2D, m_glow[1][1].texture);
   glBindBuffer(GL_ARRAY_BUFFER, m_textBuffer);
   glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, nullptr);
   struct Run { const std::vector<float>* quads; float alpha, ceiling; const float* rgb; };
@@ -309,7 +310,7 @@ void Renderer::DrawClock(const Frame& frame, const Settings& settings, const Clo
   {
     glBufferData(GL_ARRAY_BUFFER, run.quads->size() * sizeof(float), run.quads->data(), GL_STREAM_DRAW);
     glUniform4f(At(m_glyph, "uColour"), run.rgb[0], run.rgb[1], run.rgb[2], run.alpha * frame.clockFade);
-    glUniform3f(At(m_glyph, "uAdapt"), m_exposure, frame.clockFade, run.ceiling);
+    glUniform3f(At(m_glyph, "uAdapt"), blackSeam ? 0.0f : m_exposure, frame.clockFade, run.ceiling);
     glDrawArrays(GL_TRIANGLES, 0, static_cast<int>(run.quads->size() / 4));
   }
 }
@@ -360,6 +361,7 @@ bool Renderer::Init(const std::string& dataFolder)
   m_copy = Program(shader::ScreenVert, shader::CopyFrag);
   m_sun = Program(shader::ScreenVert, shader::SunFrag);
   m_blur = Program(shader::ScreenVert, shader::BlurFrag);
+  m_glowSum = Program(shader::ScreenVert, shader::GlowSumFrag);
   m_tone = Program(shader::ScreenVert, shader::ToneFrag);
   m_pack = Program(shader::ScreenVert, shader::PackFrag);
   m_glyph = Program(shader::GlyphVert, shader::GlyphFrag);
@@ -427,7 +429,7 @@ bool Renderer::Init(const std::string& dataFolder)
   glGenFramebuffers(1, &m_packed.buffer);
   glBindFramebuffer(GL_FRAMEBUFFER, m_packed.buffer);
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_packed.texture, 0);
-  if (!Float(m_meter, MeterSize, MeterSize, true, true) && m_error.empty()) m_error = "the GPU cannot draw into a 16-bit float target";
+  if (!Float(m_meter, MeterSize, MeterSize, true, TargetFormat::R16f) && m_error.empty()) m_error = "the GPU cannot draw into a 16-bit float target";
   glBindTexture(GL_TEXTURE_2D, 0);
   glBindFramebuffer(GL_FRAMEBUFFER, m_screen);
   if (!m_error.empty())
@@ -453,10 +455,10 @@ void Renderer::Release()
     if (target.texture) glDeleteTextures(1, &target.texture);
     target = Target{};
   };
-  drop(m_scene), drop(m_cloud[0]), drop(m_cloud[1]), drop(m_meter), drop(m_packed);
+  drop(m_scene), drop(m_cloud[0]), drop(m_cloud[1]), drop(m_down8), drop(m_meter), drop(m_packed);
   for (auto& level : m_glow)
     for (Target& target : level) drop(target);
-  for (unsigned* program : {&m_sky, &m_skyPlain, &m_field, &m_fieldPlain, &m_points, &m_disk, &m_beam, &m_globe, &m_nebula, &m_dust, &m_copy, &m_sun, &m_blur, &m_tone, &m_pack, &m_glyph, &m_galaxy})
+  for (unsigned* program : {&m_sky, &m_skyPlain, &m_field, &m_fieldPlain, &m_points, &m_disk, &m_beam, &m_globe, &m_nebula, &m_dust, &m_copy, &m_sun, &m_blur, &m_glowSum, &m_tone, &m_pack, &m_glyph, &m_galaxy})
   {
     if (*program) glDeleteProgram(*program);
     *program = 0;
@@ -486,15 +488,17 @@ void Renderer::Lens(const HoleView& hole)
     glBindTexture(GL_TEXTURE_2D, m_images);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ImageCount, 2, GL_RGBA, GL_FLOAT, images.data());
     m_shadow = static_cast<float>(bend.shadow), m_first = static_cast<float>(bend.first);
-    float maxShift = 0.0f, maxSec = 0.0f;
+    float maxShift = 0.0f, maxSec = 0.0f, maxSecSrc = 0.0f;
     for (int i = 0; i < ImageCount; ++i)
     {
       const float t = static_cast<float>(i) / (ImageCount - 1), source = Pi * t * t;
       maxShift = std::max(maxShift, std::fabs(images[i * 4] - source));
       maxSec = std::max(maxSec, images[i * 4 + 2]);
+      if (images[i * 4 + 3] * ClusterCap > 1.5e-4f) maxSecSrc = std::max(maxSecSrc, source);
     }
     m_maxPrimaryShift = maxShift;
     m_maxSecondaryAngle = maxSec;
+    m_maxSecondarySource = maxSecSrc;
     m_tableRadius = hole.radius, m_tableSpeed = hole.speed;
   }
   if (needPhase)
@@ -526,11 +530,15 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   const int sceneHeight = std::min(height, SceneLines), sceneWidth = std::max(width * sceneHeight / height, 1);
   if (sceneWidth != m_scene.width || sceneHeight != m_scene.height)
   {
-    bool complete = Float(m_scene, sceneWidth, sceneHeight, true);
-    for (Target& target : m_cloud) complete = Float(target, std::max(sceneWidth / 2, 1), std::max(sceneHeight / 2, 1), false) && complete;
+    bool complete = Float(m_scene, sceneWidth, sceneHeight, false, TargetFormat::R11f);
+    for (Target& target : m_cloud) complete = Float(target, std::max(sceneWidth / 2, 1), std::max(sceneHeight / 2, 1), false, TargetFormat::Rgba16f) && complete;
+    complete = Float(m_down8, std::max(sceneWidth / 8, 1), std::max(sceneHeight / 8, 1), false, TargetFormat::Rgba16f) && complete;
     for (int level = 0; level < 4; ++level)
-      for (Target& target : m_glow[level])
-        complete = Float(target, std::max(sceneWidth / Glow[level].scale, 1), std::max(sceneHeight / Glow[level].scale, 1), false) && complete;
+      for (int slotIdx = 0; slotIdx < 2; ++slotIdx)
+      {
+        const TargetFormat fmt = (level == 0 && slotIdx == 0) ? TargetFormat::Rgba16f : (level < 2 ? TargetFormat::R11f : TargetFormat::Rgba16f);
+        complete = Float(m_glow[level][slotIdx], std::max(sceneWidth / Glow[level].scale, 1), std::max(sceneHeight / Glow[level].scale, 1), false, fmt) && complete;
+      }
     if (!complete)
     {
       Release();
@@ -654,22 +662,13 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   // Black seam fast path: skip all scene, glow, and meter passes when fade is zero.
   if (frame.fade <= 0)
   {
-    glBindFramebuffer(GL_FRAMEBUFFER, m_scene.buffer);
-    glViewport(0, 0, sceneWidth, sceneHeight);
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_SCISSOR_TEST);
-    glDisable(GL_BLEND);
-    glClearColor(0, 0, 0, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glBindTexture(GL_TEXTURE_2D, m_scene.texture);
-    glGenerateMipmap(GL_TEXTURE_2D);
     glBindFramebuffer(GL_FRAMEBUFFER, m_screen);
     glViewport(x, y, width, height);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     glEnableVertexAttribArray(0);
     glEnable(GL_BLEND);
-    DrawClock(frame, settings, clock);
+    DrawClock(frame, settings, clock, true);
     glDisableVertexAttribArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glActiveTexture(GL_TEXTURE1);
@@ -775,6 +774,9 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
       const float cosPX = std::cos(padX), sinPX = std::sin(padX), cosPY = std::cos(padY), sinPY = std::sin(padY);
       const float holeDot = std::clamp(Dot(toHole, frame.forward), -1.0f, 1.0f);
       const bool drawSecondary = std::acos(holeDot) <= fovDiag + m_maxSecondaryAngle + 0.04f;
+      const float secCone = m_maxSecondarySource + 0.04f;
+      const bool cullSecondary = secCone < 1.35f;
+      const float cosSec = std::cos(secCone), sinSec = std::sin(secCone);
       for (int second = 0; second <= (drawSecondary ? 1 : 0); ++second)
       {
         glUniform4f(At(m_field, "uPass"), static_cast<float>(second), starGain, m_shadow, 1.0f);
@@ -790,6 +792,26 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
             if (z + b.radius <= 0 && std::fabs(Dot(p, frame.right)) * cosPX - z * sinPX > b.radius) continue;
             const float x = std::fabs(Dot(p, frame.right)), y = std::fabs(Dot(p, frame.up));
             if (x * cosPX - z * sinPX > b.radius || y * cosPY - z * sinPY > b.radius) continue;
+            glDrawArrays(GL_POINTS, b.start, drawCount);
+          }
+        }
+        else if (second == 1 && cullSecondary)
+        {
+          for (int i = 0; i < baked::BucketCount; ++i)
+          {
+            const baked::StarBucket& b = baked::StarBuckets[i];
+            const int drawCount = settings.deep ? b.count : b.quietCount;
+            if (drawCount <= 0) continue;
+            const Vec3 p{b.cx - frame.eye.x, b.cy - frame.eye.y, b.cz - frame.eye.z};
+            const float along = Dot(p, toHole);
+            const float dist2 = Dot(p, p);
+            if (along < 0 && -along > b.radius) continue;
+            if (dist2 > b.radius * b.radius)
+            {
+              const float perp2 = std::max(dist2 - along * along, 0.0f);
+              const float perp = std::sqrt(perp2);
+              if (perp * cosSec - along * sinSec > b.radius) continue;
+            }
             glDrawArrays(GL_POINTS, b.start, drawCount);
           }
         }
@@ -958,29 +980,80 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     }
   }
 
-  // 8. The close star: the disc and the gas round the disc.
+  // 8. The close star: the disc and the gas round the disc. When fully visible, draw the soft corona at half resolution
+  // into m_cloud[0] and the crisp star disc into a tight 1080p scissor box around the limb.
   const StarView& star = frame.star;
   if (star.disc > 0 && boxed(star.centre, GiantReach))
   {
-    glEnable(GL_SCISSOR_TEST);
-    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    looking(m_sun);
-    vec3(m_sun, "uCentre", star.centre);
     const float still[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-    glUniformMatrix3fv(At(m_sun, "uSpin"), 1, GL_FALSE, still);
-    glUniform4f(At(m_sun, "uSurface"), GiantScale, GiantContrast, GiantLane, star.drift);
-    glUniform2fv(At(m_sun, "uLimb"), 1, GiantLimb);
-    glUniform3fv(At(m_sun, "uHot"), 1, GiantHot);
-    glUniform3fv(At(m_sun, "uCool"), 1, GiantCool);
-    glUniform4fv(At(m_sun, "uOuter"), 1, GiantOuter);
-    glUniform3fv(At(m_sun, "uOuterTint"), 1, GiantTint);
     const float distance = std::sqrt(Dot(star.centre, star.centre));
-    glUniform4f(At(m_sun, "uMarks"), 0, 0, GiantGain * frame.fade, distance * 2 * tanX / sceneWidth);
-    glUniform1f(At(m_sun, "uShare"), star.disc);
-    Bind(At(m_sun, "uVolume"), 0, GL_TEXTURE_3D, m_clouds);
-    Quad();
-    glBindTexture(GL_TEXTURE_3D, 0);
-    glDisable(GL_SCISSOR_TEST);
+    const auto setupSun = [&](int mode)
+    {
+      looking(m_sun);
+      vec3(m_sun, "uCentre", star.centre);
+      glUniformMatrix3fv(At(m_sun, "uSpin"), 1, GL_FALSE, still);
+      glUniform4f(At(m_sun, "uSurface"), GiantScale, GiantContrast, GiantLane, star.drift);
+      glUniform2fv(At(m_sun, "uLimb"), 1, GiantLimb);
+      glUniform3fv(At(m_sun, "uHot"), 1, GiantHot);
+      glUniform3fv(At(m_sun, "uCool"), 1, GiantCool);
+      glUniform4fv(At(m_sun, "uOuter"), 1, GiantOuter);
+      glUniform3fv(At(m_sun, "uOuterTint"), 1, GiantTint);
+      glUniform4f(At(m_sun, "uMarks"), 0, 0, GiantGain * frame.fade, distance * 2 * tanX / sceneWidth);
+      glUniform1f(At(m_sun, "uShare"), star.disc);
+      glUniform1i(At(m_sun, "uMode"), mode);
+      Bind(At(m_sun, "uVolume"), 0, GL_TEXTURE_3D, m_clouds);
+    };
+    if (star.disc >= 0.99f)
+    {
+      const int cw = m_cloud[0].width, ch = m_cloud[0].height;
+      int left, bottom, right, top;
+      if (projectBox(star.centre, GiantReach, cw, ch, left, bottom, right, top))
+      {
+        const int cl = std::max(0, left - 2), cb = std::max(0, bottom - 2);
+        const int cr = std::min(cw, right + 2), ct = std::min(ch, top + 2);
+        glBindFramebuffer(GL_FRAMEBUFFER, m_cloud[0].buffer);
+        glViewport(0, 0, cw, ch);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(cl, cb, cr - cl, ct - cb);
+        glDisable(GL_BLEND);
+        glClearColor(0, 0, 0, 0);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glScissor(left, bottom, right - left, top - bottom);
+        setupSun(1);
+        Quad();
+        glBindTexture(GL_TEXTURE_3D, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, m_scene.buffer);
+        glViewport(0, 0, sceneWidth, sceneHeight);
+        const int sl = std::max(0, left * 2 - 2), sb = std::max(0, bottom * 2 - 2);
+        const int sr = std::min(sceneWidth, right * 2 + 2), st = std::min(sceneHeight, top * 2 + 2);
+        glScissor(sl, sb, sr - sl, st - sb);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE);
+        glUseProgram(m_copy);
+        Bind(At(m_copy, "uSource"), 0, GL_TEXTURE_2D, m_cloud[0].texture);
+        Quad();
+        glBindTexture(GL_TEXTURE_2D, 0);
+      }
+      if (boxed(star.centre, 1.15f))
+      {
+        glEnable(GL_SCISSOR_TEST);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        setupSun(2);
+        Quad();
+        glBindTexture(GL_TEXTURE_3D, 0);
+      }
+      glDisable(GL_SCISSOR_TEST);
+    }
+    else
+    {
+      glEnable(GL_SCISSOR_TEST);
+      glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+      setupSun(0);
+      Quad();
+      glBindTexture(GL_TEXTURE_3D, 0);
+      glDisable(GL_SCISSOR_TEST);
+    }
   }
 
   // 9. Point lights: the story bodies, bent by the hole, and free lights.
@@ -991,11 +1064,23 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     points(m_bodyBuffer, frame.pointCount, frame.fade);
   }
 
-  // 10. Glow: blurred copies of the scene at four sizes, read from the smaller levels of the scene.
+  // 10. Glow: pure 2x2 box downsample chain (replaces glGenerateMipmap on m_scene), then independent separable blurs,
+  // then combined into m_glow[0][0] at half resolution so tone.frag reads only two textures at full resolution.
   glDisable(GL_BLEND);
   glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, m_scene.texture);
-  glGenerateMipmap(GL_TEXTURE_2D);
+  glUseProgram(m_copy);
+  const auto downsample = [&](unsigned srcTex, const Target& dst)
+  {
+    glBindFramebuffer(GL_FRAMEBUFFER, dst.buffer);
+    glViewport(0, 0, dst.width, dst.height);
+    Bind(At(m_copy, "uSource"), 0, GL_TEXTURE_2D, srcTex);
+    Quad();
+  };
+  downsample(m_scene.texture, m_glow[0][1]);
+  downsample(m_glow[0][1].texture, m_glow[1][1]);
+  downsample(m_glow[1][1].texture, m_down8);
+  downsample(m_down8.texture, m_glow[2][1]);
+  downsample(m_glow[2][1].texture, m_glow[3][1]);
   glUseProgram(m_blur);
   glUniform1i(At(m_blur, "uSource"), 0);
   for (int level = 0; level < 4; ++level)
@@ -1005,22 +1090,28 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     const float sigma = Glow[level].sigma * pixel / Glow[level].scale;
     glBindFramebuffer(GL_FRAMEBUFFER, across.buffer);
     glViewport(0, 0, across.width, across.height);
-    glBindTexture(GL_TEXTURE_2D, m_scene.texture);
-    Blur(1.0f / across.width, 0, sigma, std::log2(static_cast<float>(Glow[level].scale)));
+    glBindTexture(GL_TEXTURE_2D, down.texture);
+    Blur(1.0f / across.width, 0, sigma, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, down.buffer);
     glBindTexture(GL_TEXTURE_2D, across.texture);
     Blur(0, 1.0f / down.height, sigma, 0);
   }
+  glBindFramebuffer(GL_FRAMEBUFFER, m_glow[0][0].buffer);
+  glViewport(0, 0, m_glow[0][0].width, m_glow[0][0].height);
+  glUseProgram(m_glowSum);
+  const char* const glowNames[4] = {"uGlow0", "uGlow1", "uGlow2", "uGlow3"};
+  for (int level = 0; level < 4; ++level) Bind(At(m_glowSum, glowNames[level]), level, GL_TEXTURE_2D, m_glow[level][1].texture);
+  glUniform4f(At(m_glowSum, "uGlow"), Glow[0].weight, Glow[1].weight, Glow[2].weight, Glow[3].weight);
+  Quad();
 
   // 11. The light meter: the mean display light of this frame, for the exposure two frames from now.
+  // Reads unblurred 1/8-scale m_down8 (exact 8x8 box average matching mip 3 of m_scene) plus combined glow.
   glUseProgram(m_tone);
-  Bind(At(m_tone, "uScene"), 0, GL_TEXTURE_2D, m_scene.texture);
-  const char* const glowNames[4] = {"uGlow0", "uGlow1", "uGlow2", "uGlow3"};
-  for (int level = 0; level < 4; ++level) Bind(At(m_tone, glowNames[level]), 1 + level, GL_TEXTURE_2D, m_glow[level][1].texture);
-  glUniform4f(At(m_tone, "uGlow"), Glow[0].weight, Glow[1].weight, Glow[2].weight, Glow[3].weight);
+  Bind(At(m_tone, "uScene"), 0, GL_TEXTURE_2D, m_down8.texture);
+  Bind(At(m_tone, "uGlow"), 1, GL_TEXTURE_2D, m_glow[0][0].texture);
   glBindFramebuffer(GL_FRAMEBUFFER, m_meter.buffer);
   glViewport(0, 0, MeterSize, MeterSize);
-  glUniform3f(At(m_tone, "uTone"), m_exposure, std::max(std::log2(static_cast<float>(sceneWidth) / MeterSize), 0.0f), 1);
+  glUniform3f(At(m_tone, "uTone"), m_exposure, 0, 1);
   Quad();
   glUseProgram(m_pack);
   Bind(At(m_pack, "uSource"), 0, GL_TEXTURE_2D, m_meter.texture);
@@ -1037,6 +1128,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   glViewport(x, y, width, height);
   glUseProgram(m_tone);
   Bind(At(m_tone, "uScene"), 0, GL_TEXTURE_2D, m_scene.texture);
+  Bind(At(m_tone, "uGlow"), 1, GL_TEXTURE_2D, m_glow[0][0].texture);
   glUniform3f(At(m_tone, "uTone"), m_exposure, 0, 0);
   Quad();
 

@@ -18,6 +18,7 @@ inline constexpr char GalaxyFrag[] = R"GLSL(@galaxy_frag@)GLSL";
 inline constexpr char CopyFrag[] = R"GLSL(@copy_frag@)GLSL";
 inline constexpr char SunFrag[] = R"GLSL(@sun_frag@)GLSL";
 inline constexpr char BlurFrag[] = R"GLSL(@blur_frag@)GLSL";
+inline constexpr char GlowSumFrag[] = R"GLSL(@glow_sum_frag@)GLSL";
 inline constexpr char ToneFrag[] = R"GLSL(@tone_frag@)GLSL";
 inline constexpr char PackFrag[] = R"GLSL(@pack_frag@)GLSL";
 inline constexpr char GlyphVert[] = R"GLSL(@glyph_vert@)GLSL";
