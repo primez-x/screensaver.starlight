@@ -3,11 +3,18 @@ Sky data in this folder
 stars.bin
   Hipparcos Catalogue (ESA, 1997, The Hipparcos and Tycho Catalogues, ESA SP-1200),
   main catalogue I/239 from the VizieR service of the CDS, Strasbourg: positions,
-  V magnitudes and B-V colours of 98,653 stars brighter than V 9.5.
+  parallaxes, V magnitudes and B-V colours of 98,653 stars brighter than V 9.5.
+  The star cluster holds 260 model members and the flight routes hold model field
+  stars from the solar-neighbourhood luminosity law in tools/bake.py.
 
 sky.bin
   Deep Star Maps 2020, Milky Way background (https://svs.gsfc.nasa.gov/4851).
   NASA/Goddard Space Flight Center Scientific Visualization Studio.
   Gaia DR2: ESA/Gaia/DPAC.
+
+galaxy.bin
+  Top view of the Milky Way, artist's concept ssc2008-10a1
+  (https://www.spitzer.caltech.edu/image/ssc2008-10a1-the-milky-way-galaxy).
+  NASA/JPL-Caltech/R. Hurt (SSC/Caltech).
 
 Every other file is computed by tools/bake.py in the source repository.

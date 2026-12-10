@@ -29,8 +29,19 @@ class PackageTests(unittest.TestCase):
             self.assertTrue((ROOT / asset.text).is_file(), asset.text)
 
     def test_scene_data_and_window_ship(self):
-        for name in ('lens.bin', 'stars.bin', 'sky.bin', 'disk0.bin', 'disk1.bin', 'disk2.bin', 'noise.bin', 'glyphs.bin'):
-            self.assertGreater((ROOT / 'resources/data' / name).stat().st_size, 16, name)
+        sld2_files = (
+            'stars.bin', 'sky.bin', 'noise.bin', 'geodesic.bin',
+            'planet.bin', 'rings.bin', 'moon.bin', 'clouds.bin',
+            'nebula_ind.bin', 'nebula_bricks.bin', 'cluster_ind.bin', 'cluster_bricks.bin',
+            'galaxy.bin', 'galaxies.bin', 'glyphs.bin',
+        )
+        for name in sld2_files:
+            path = ROOT / 'resources/data' / name
+            self.assertGreater(path.stat().st_size, 20, name)
+            self.assertEqual(path.read_bytes()[:4], b'SLD2', f'{name} must carry SLD2 magic')
+        self.assertTrue((ROOT / 'resources/data/CREDITS.txt').is_file())
+        for removed in ('lens.bin', 'disk0.bin', 'disk1.bin', 'disk2.bin'):
+            self.assertFalse((ROOT / 'resources/data' / removed).exists(), f'obsolete file {removed} must not ship')
         self.assertTrue((ROOT / 'resources/skins/Default/1080i/screensaver-starlight.xml').is_file())
         self.assertFalse((ROOT / 'resources/shaders').exists(), 'shader sources are embedded, not shipped')
 
