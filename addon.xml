@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<addon id="screensaver.starlight" name="Starlight" version="2.0.0" provider-name="primez-x">
+<addon id="screensaver.starlight" name="Starlight" version="3.0.0" provider-name="primez-x">
   <requires>
     <import addon="kodi.binary.global.main" version="2.0.2"/>
     <import addon="kodi.binary.global.gui" version="5.15.0"/>
@@ -7,16 +7,19 @@
   </requires>
   <extension point="xbmc.ui.screensaver" library_linux="screensaver.starlight.so"/>
   <extension point="xbmc.addon.metadata">
-    <summary lang="en_GB">A real black hole in the real sky, easy on OLED screens</summary>
-    <description lang="en_GB">A black hole drifts through the real night sky: 98,000 catalogued stars and the Milky Way, bent round the hole by gravity as the view turns. The accretion disk flows on Kepler orbits in your Starlight colour theme, brighter on the side that moves toward you. One story plays every 60 minutes: stars orbit the hole, small bodies and a gas cloud spiral in and light up the disk, one star strays too close and is torn apart, and the debris launches a short jet burst. The screen stays near black and every light keeps moving, which limits burn-in wear on OLED panels. Quiet sky shows fewer stars and only the small captures. A dim clock and date complete the view. Works with any skin on CoreELEC 32-bit ARM boxes.</description>
-    <disclaimer lang="en_GB">Sky data: ESA Hipparcos Catalogue; NASA/Goddard Space Flight Center Scientific Visualization Studio; Gaia DR2: ESA/Gaia/DPAC.</disclaimer>
+    <summary lang="en_GB">A 60 minute flight through real space, easy on OLED screens</summary>
+    <description lang="en_GB">A first-person 60 minute voyage through real space: 160,000 catalogued and neighbourhood stars, the Milky Way, Saturn and four real moons, the Orion Nebula, the Pleiades star cluster, Betelgeuse, a rise 15 kiloparsecs over the galactic plane, four close black hole visits, and a free fall through the event horizon. Real Schwarzschild light bending warps the background sky, stars, and a Kepler-orbiting accretion disk in your Starlight theme colour, with a 60 minute story of orbiting stars, captured gas, a torn star, and a relativistic jet burst. True black space and continuous motion limit OLED burn-in wear. A calm clock with an adaptive dark halo stays readable over bright sights. Works with any skin on CoreELEC 32-bit ARM boxes.</description>
+    <disclaimer lang="en_GB">Sky data: ESA Hipparcos Catalogue; NASA/Goddard Space Flight Center Scientific Visualization Studio; Gaia DR2: ESA/Gaia/DPAC; Milky Way top view: NASA/JPL-Caltech/R. Hurt (SSC/Caltech).</disclaimer>
     <license>GPL-2.0-or-later</license>
     <platform>linux</platform>
     <assets>
       <icon>icon.png</icon>
       <fanart>fanart.jpg</fanart>
     </assets>
-    <news>v2.0.0
+    <news>v3.0.0
+First-person 60 minute flight through space: Saturn and four moons, the Orion Nebula, the Pleiades star cluster, Betelgeuse, a rise over the Milky Way, four black hole encounters from distinct angles, and a real free fall through the event horizon ending in a clean black loop seam. Adds 61,000 neighbourhood model stars (160,000 total), a calm clock with an adaptive soft dark halo and subtle theme tint, and a rebuilt Mali-G52 renderer (sparse 256^3 cloud brick atlases, two-pass stencil polar disk with filtered thin photon rings, progressive galaxy strip cache, and compressed SLD2 assets cut from 51 MiB to 20 MiB).
+
+v2.0.0
 New real-time renderer. The sky is the real sky (Hipparcos stars and the NASA Milky Way map), and gravity bends that sky round the hole as the view turns. The disk gas flows on Kepler orbits with Doppler brightening. A 60 minute story replaces the comets, meteors and steady jets: orbiting stars, small bodies and a gas cloud that fall into the disk, a star that is torn apart, and one short jet burst. Runs only on CoreELEC 32-bit ARM boxes now.
 
 v1.4.0
