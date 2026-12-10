@@ -23,13 +23,14 @@ import math
 from pathlib import Path
 import struct
 import sys
+import zlib
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "resources/data"
-MAGIC = 0x31444C53                     # "SLD1"
+MAGIC = 0x32444C53                     # "SLD2"
 
 FOV = math.radians(60.0)               # horizontal field of view
 FOCAL = 960 / math.tan(FOV / 2)        # pixels per radian at 1920 x 1080
@@ -60,6 +61,12 @@ CLUSTER_DEPTH = 1.3                    # scatter of the members along the line o
 CLUSTER_MODEL = 260                    # model members: the faint stars of the cluster that the catalogue does not hold
 CLUSTER_BRIGHT = 12                    # brightest members in Baked.h: these light the dust and show a glare
 FAR_STAR = 1500.0                      # parsecs: the place of a star without a usable distance
+# Model field stars along the far flights: solar-neighbourhood luminosity law, galactic plane thinning, 0.5 pc flight clearance.
+MODEL_LIMIT = 8.6                      # faintest apparent magnitude from the flight route
+MODEL_MAX_REACH = 900.0                # parsecs from the route
+MODEL_CLEARANCE = 0.5                  # parsecs kept clear of every flight segment
+GALAXY_POLE = np.array([-0.8676661, -0.1980764, 0.4559838], dtype=np.float64)
+NEAR_BOUND = 520.0                     # parsecs: stars inside form a 4x4x4 spatial grid; stars beyond form 54 sky tiles
 # The top view of the galaxy: samples per edge; the place of the Sun in the picture (from the left, from the top;
 # longitude 0 points up); the width of the picture in kiloparsecs.
 GALAXY_MAP = 2048
@@ -70,14 +77,37 @@ MONTHS = ("JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY",
           "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER")
 
 
-def write(name, header, *arrays):
-    """One data file: magic, three header integers, then raw little-endian arrays."""
+def paeth_filter(arr):
+    """Apply lossless PNG-style Paeth row prediction to a uint8 array of shape (rows, cols, channels)."""
+    a = arr.astype(np.int16)
+    left = np.zeros_like(a)
+    left[:, 1:, :] = a[:, :-1, :]
+    up = np.zeros_like(a)
+    up[1:, :, :] = a[:-1, :, :]
+    ul = np.zeros_like(a)
+    ul[1:, 1:, :] = a[:-1, :-1, :]
+    p = left + up - ul
+    pa, pb, pc = np.abs(p - left), np.abs(p - up), np.abs(p - ul)
+    pred = np.where((pa <= pb) & (pa <= pc), left, np.where(pb <= pc, up, ul))
+    return ((a - pred) & 0xFF).astype(np.uint8)
+
+
+def write(name, header, *arrays, paeth_shape=None):
+    """One data file (SLD2): magic, three header integers, compression flags, then lossless payload.
+
+    flags & 1: zlib compressed; flags & 2: Paeth row-filtered (row width header[0], channels header[2]).
+    """
+    raw = b"".join(np.ascontiguousarray(array).tobytes() for array in arrays)
+    candidates = [(0, raw), (1, zlib.compress(raw, 9))]
+    if paeth_shape is not None:
+        arr = np.frombuffer(raw, dtype=np.uint8).reshape(paeth_shape)
+        candidates.append((3, zlib.compress(paeth_filter(arr).tobytes(), 9)))
+    flags, payload = min(candidates, key=lambda item: len(item[1]))
     path = OUT / name
     with open(path, "wb") as handle:
-        handle.write(struct.pack("<4I", MAGIC, *header))
-        for array in arrays:
-            handle.write(np.ascontiguousarray(array).tobytes())
-    print("wrote", path, path.stat().st_size)
+        handle.write(struct.pack("<5I", MAGIC, header[0], header[1], header[2], flags))
+        handle.write(payload)
+    print("wrote", path, path.stat().st_size, f"(raw {len(raw)}, flags {flags})")
 
 
 # ------------------------------------------------------------------ sky
@@ -107,22 +137,90 @@ def colour_of(bv):
     return blackbody(4600 * (1 / (.92 * bv + 1.7) + 1 / (.92 * bv + .62)))
 
 
+def _from_sky(ra_deg, dec_deg):
+    ra, dec = math.radians(ra_deg), math.radians(dec_deg)
+    return np.array([math.cos(dec) * math.cos(ra), math.cos(dec) * math.sin(ra), math.sin(dec)], dtype=np.float64)
+
+
+def _model_route_stars(segments, seed=4):
+    """Model field stars along the flight segments: solar-neighbourhood luminosity function and galactic thinning."""
+    rng = np.random.default_rng(seed)
+    endpoints = np.array([pt for seg in segments for pt in seg], dtype=np.float64)
+    density = {-3: 5e-7, -2: 2e-6, -1: 1e-5, 0: 6e-5, 1: 2.5e-4, 2: 5e-4, 3: 1e-3, 4: 2e-3, 5: 3e-3, 6: 4e-3, 7: 3e-3, 8: 4e-3}
+    out = []
+    for mag, per_vol in density.items():
+        reach = min(10.0 ** ((MODEL_LIMIT - mag + 5.0) / 5.0), MODEL_MAX_REACH)
+        low, high = endpoints.min(axis=0) - reach, endpoints.max(axis=0) + reach
+        count = rng.poisson(per_vol * float(np.prod(high - low)))
+        if count == 0:
+            continue
+        place = rng.uniform(low, high, (count, 3))
+        min_d2 = np.full(count, np.inf)
+        for a, b in segments:
+            ab = b - a
+            length = float(np.linalg.norm(ab))
+            axis = ab / length
+            along = np.clip((place - a) @ axis, 0.0, length)
+            d2 = ((place - (a + along[:, None] * axis)) ** 2).sum(axis=1)
+            min_d2 = np.minimum(min_d2, d2)
+        near = (min_d2 < reach * reach) & (min_d2 >= MODEL_CLEARANCE * MODEL_CLEARANCE)
+        thin = rng.random(count) < np.exp(-np.abs(place @ GALAXY_POLE) / 160.0)
+        absolute = mag + rng.uniform(-0.5, 0.5, count)
+        from_sun = absolute + 5.0 * np.log10(np.maximum(np.linalg.norm(place, axis=1), 1e-3) / 10.0)
+        keep = near & thin & (from_sun > 9.5)
+        place, absolute = place[keep], absolute[keep]
+        if len(place) == 0:
+            continue
+        bv = np.interp(absolute, [-3, -1, 0, 1, 2, 3, 4, 5, 6, 8], [-.22, -.12, 0, .12, .3, .42, .55, .68, .85, 1.25]) + rng.normal(0, .05, len(absolute))
+        giant = (absolute < 1.6) & (rng.random(len(absolute)) < 0.4)
+        bv = np.where(giant, rng.normal(1.15, 0.15, len(absolute)), bv)
+        light = STAR_GAIN * np.power(10.0, -0.4 * (absolute - 2.0))
+        out.append(np.concatenate([place, light[:, None], colour_of(bv)], axis=1))
+    return np.concatenate(out).astype(np.float32) if out else np.zeros((0, 7), np.float32)
+
+
+def _bucket_id(positions):
+    """Assign each non-cluster star to a conservative spatial cell (0..63 near 4x4x4 grid, 64..117 far 6x3x3 tiles)."""
+    pos = positions.astype(np.float64)
+    dist = np.linalg.norm(pos, axis=1)
+    ids = np.empty(len(pos), dtype=np.int32)
+    near = dist <= NEAR_BOUND
+    if near.any():
+        p = np.clip((pos[near] + NEAR_BOUND) / (2.0 * NEAR_BOUND) * 4.0, 0.0, 3.999999).astype(np.int32)
+        ids[near] = p[:, 0] * 16 + p[:, 1] * 4 + p[:, 2]
+    far = ~near
+    if far.any():
+        p = pos[far]
+        ap = np.abs(p)
+        major = np.argmax(ap, axis=1)
+        sign = (p[np.arange(len(p)), major] < 0).astype(np.int32)
+        face = major * 2 + sign
+        denom = np.maximum(ap[np.arange(len(p)), major], 1e-9)
+        u = np.where(major == 0, p[:, 1], np.where(major == 1, p[:, 0], p[:, 0])) / denom
+        v = np.where(major == 0, p[:, 2], np.where(major == 1, p[:, 2], p[:, 1])) / denom
+        iu = np.clip((u + 1.0) * 1.5, 0.0, 2.999999).astype(np.int32)
+        iv = np.clip((v + 1.0) * 1.5, 0.0, 2.999999).astype(np.int32)
+        ids[far] = 64 + face * 9 + iu * 3 + iv
+    return ids
+
+
+def pack_stars(stars_f32):
+    """Pack (x, y, z, L10, r, g, b) into 24-byte aligned GPU vertices: 4 float32 + 4 uint16 normalized RGB."""
+    dtype = np.dtype([("place", "<4f4"), ("rgb", "<4u2")])
+    packed = np.zeros(len(stars_f32), dtype=dtype)
+    packed["place"] = stars_f32[:, :4]
+    packed["rgb"][:, :3] = np.clip(np.round(stars_f32[:, 4:7] * 65535.0), 0, 65535).astype(np.uint16)
+    return packed
+
+
 def stars(path):
-    """The stars of the flight: (x, y, z in parsecs, peak light at 10 parsecs, r, g, b), and the star cluster.
+    """The stars of the flight: Hipparcos catalogue, Pleiades model members, and model route field stars.
 
-    Hipparcos stars stand at their measured places. The axes are ICRS with the Sun at the origin. A parallax under
-    1.2 mas or with an error over 40 % gives no usable distance: such a star stays ``FAR_STAR`` parsecs away, where
-    the camera never travels.
+    Bucket 0 holds all Pleiades members (brightest first, always drawn in Quiet sky). Remaining stars sit in
+    conservative world-space spatial buckets sorted by peak apparent brightness along the route, with each bucket
+    recording the exact count belonging to the global top-25% Quiet sky set.
 
-    The catalogue spreads the members of the star cluster over about 40 parsecs along the line to the Sun, because
-    the parallax error is larger than the cluster. All members go to the distance of the cluster, with a depth
-    scatter of the cluster size, and keep their light as seen from the Sun. Model stars join them: the faint
-    members of the cluster that the catalogue does not hold.
-
-    The order of the rows: the members of the cluster first, the brightest member first; then the other stars, the
-    brightest as seen from the Sun first. The star shader and tests/run.py rely on that order.
-
-    Returns (stars, count of cluster members, centre of the cluster).
+    Returns (stars_f32, packed_u8, cluster_count, cluster_centre, supergiant_row, buckets).
     """
     rows = []
     number = lambda text, default: float(text) if text.strip() else default
@@ -144,8 +242,8 @@ def stars(path):
     print("stars with a usable distance", int(near.sum()), "of", len(data))
     # The cluster, in the order of the catalogue file.
     rng = np.random.default_rng(9)
-    ra, dec = np.radians(CLUSTER["ra"]), np.radians(CLUSTER["dec"])
-    toward = np.array([np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)])
+    ra_c, dec_c = np.radians(CLUSTER["ra"]), np.radians(CLUSTER["dec"])
+    toward = np.array([np.cos(dec_c) * np.cos(ra_c), np.cos(dec_c) * np.sin(ra_c), np.sin(dec_c)])
     centre = toward * CLUSTER["distance"]
     low, high = (1000 / v for v in CLUSTER["parallax"][::-1])
     member = (np.degrees(np.arccos(np.clip(direction @ toward, -1, 1))) < CLUSTER["window"]) & (distance > low) & (distance < high)
@@ -153,17 +251,68 @@ def stars(path):
     light[member] *= (depth / distance[member]) ** 2
     distance[member] = depth
     field = np.concatenate([direction * distance[:, None], light[:, None], colour_of(data[:, 3])], -1).astype(np.float32)
-    others = field[~member][np.argsort(data[~member, 2], kind="stable")]
-    # Model members.
+    # Identify the catalogue Betelgeuse row before adding model stars.
+    giant_dir = _from_sky(*SUPERGIANT)
+    non_member_idx = np.flatnonzero(~member)
+    giant_in_field = int(non_member_idx[np.argmax(direction[non_member_idx] @ giant_dir)])
+    giant_place = field[giant_in_field, :3].copy()
+    # Model cluster members.
     place = rng.normal(0, 1.0, (CLUSTER_MODEL, 3)) * (1.7 / np.sqrt(np.maximum(rng.random(CLUSTER_MODEL) ** (-2 / 3) - 1, .05)))[:, None]
     place = centre + np.clip(place, -9, 9)
     absolute = rng.uniform(3.8, 9.5, CLUSTER_MODEL)
     bv = np.interp(absolute, [3, 4, 5, 6, 8, 10], [.42, .55, .68, .85, 1.25, 1.5]) + rng.normal(0, .05, CLUSTER_MODEL)
-    model = np.concatenate([place, (STAR_GAIN * np.power(10.0, -.4 * (absolute - 2.0)))[:, None], colour_of(bv)], -1).astype(np.float32)
+    model_cluster = np.concatenate([place, (STAR_GAIN * np.power(10.0, -.4 * (absolute - 2.0)))[:, None], colour_of(bv)], -1).astype(np.float32)
     print("cluster members", int(member.sum()), "model members", CLUSTER_MODEL)
-    members = np.concatenate([field[member], model])
+    members = np.concatenate([field[member], model_cluster])
     members = members[np.argsort(-members[:, 3], kind="stable")]
-    return np.concatenate([members, others]), len(members), centre
+    # Model route field stars along all 4 flight segments below 500 pc.
+    sun = np.zeros(3, dtype=np.float64)
+    nebula_p = _from_sky(83.82, -5.39) * 410.0
+    hole_p = _from_sky(97.0, -24.0) * 140.0
+    segments = [(sun, nebula_p), (nebula_p, hole_p), (hole_p, centre), (hole_p, giant_place.astype(np.float64))]
+    model_route = _model_route_stars(segments, seed=4)
+    print("model route stars", len(model_route))
+    others = np.concatenate([field[~member], model_route], axis=0)
+    # Compute peak apparent light along the route so Quiet sky stays balanced across the whole hour.
+    route_pts = [sun, nebula_p, hole_p, centre, giant_place.astype(np.float64)]
+    for a, b in segments:
+        for frac in (0.25, 0.5, 0.75):
+            route_pts.append(a + (b - a) * frac)
+    pos_o = others[:, :3].astype(np.float64)
+    l10_o = others[:, 3].astype(np.float64)
+    route_peak = np.zeros(len(others), dtype=np.float64)
+    for rp in route_pts:
+        d2 = np.maximum(((pos_o - rp) ** 2).sum(axis=1), 0.25)
+        route_peak = np.maximum(route_peak, l10_o / d2)
+    quiet_target = len(others) // 4
+    quiet_cut = float(np.partition(route_peak, len(others) - quiet_target)[len(others) - quiet_target])
+    # Bucket 0: Pleiades cluster members.
+    buckets = []
+    out_rows = [members]
+    m_pos = members[:, :3].astype(np.float64)
+    m_c = 0.5 * (m_pos.min(axis=0) + m_pos.max(axis=0))
+    m_r = float(np.linalg.norm(m_pos - m_c, axis=1).max())
+    buckets.append((0, len(members), len(members), float(m_c[0]), float(m_c[1]), float(m_c[2]), m_r))
+    cursor = len(members)
+    b_ids = _bucket_id(others[:, :3])
+    for bid in sorted(np.unique(b_ids).tolist()):
+        idx = np.flatnonzero(b_ids == bid)
+        sub_peak = route_peak[idx]
+        order = np.argsort(-sub_peak, kind="stable")
+        idx = idx[order]
+        sub_rows = others[idx]
+        sub_pos = sub_rows[:, :3].astype(np.float64)
+        bc = 0.5 * (sub_pos.min(axis=0) + sub_pos.max(axis=0))
+        br = float(np.linalg.norm(sub_pos - bc, axis=1).max())
+        q_count = int((sub_peak[order] >= quiet_cut).sum())
+        buckets.append((cursor, len(idx), q_count, float(bc[0]), float(bc[1]), float(bc[2]), br))
+        out_rows.append(sub_rows)
+        cursor += len(idx)
+    final = np.concatenate(out_rows, axis=0).astype(np.float32)
+    giant_row = int(np.argmin(((final[len(members):, :3] - giant_place) ** 2).sum(axis=1))) + len(members)
+    assert np.linalg.norm(final[giant_row, :3] - giant_place) < 1e-4, "supergiant row mismatch"
+    print("star buckets", len(buckets), "total stars", len(final), "quiet stars", sum(b[2] for b in buckets))
+    return final, pack_stars(final), len(members), centre, giant_row, buckets
 
 
 def far_galaxies():
@@ -380,39 +529,49 @@ def nebula_column(volume):
 # ------------------------------------------------------------------ clock glyphs
 
 def glyphs():
-    """Manrope coverage atlas at twice the 1080p size, and (name, set, x, y, w, h, advance) rows."""
+    """Manrope 2-channel RG8 atlas at twice 1080p size: R = crisp glyph coverage, G = soft dark halo."""
     path = str(ROOT / "tools/fonts/manrope.woff2")
     sets = (("clock", 104, 200, "0123456789:"), ("date", 22, 400, "".join(sorted(set("".join(MONTHS)))) + "0123456789"))
-    pad, scale = 4, 2
+    pad, scale = 44, 2
+    atlas_w, atlas_h = 2048, 1280
     cells, x, y, line = [], 0, 0, 0
-    atlas = Image.new("L", (2048, 512))
+    crisp = Image.new("L", (atlas_w, atlas_h), 0)
+    halo = Image.new("L", (atlas_w, atlas_h), 0)
     for index, (_, size, weight, characters) in enumerate(sets):
         face = ImageFont.truetype(path, size * scale)
         face.set_variation_by_axes([weight])
         ascent, descent = face.getmetrics()
         height = ascent + descent + 2 * pad
+        blur_r = 20 if index == 0 else 13
+        boost = 3.6 if index == 0 else 3.2
         for character in characters:
             advance = face.getlength(character)
             width = math.ceil(advance) + 2 * pad
-            if x + width > atlas.width:
-                x, y = 0, y + line
-            ImageDraw.Draw(atlas).text((x + pad, y + pad), character, font=face, fill=255)
+            if x + width > atlas_w:
+                x, y, line = 0, y + line, 0
+            cell = Image.new("L", (width, height), 0)
+            ImageDraw.Draw(cell).text((pad, pad), character, font=face, fill=255)
+            blurred = np.asarray(cell.filter(ImageFilter.GaussianBlur(radius=blur_r)), np.float32) / 255.0
+            blurred = np.power(np.clip(blurred * boost, 0.0, 1.0), 0.72)
+            crisp.paste(cell, (x, y))
+            halo.paste(Image.fromarray(np.round(blurred * 255).astype(np.uint8)), (x, y))
             cells.append((character, index, x, y, width, height, advance / scale))
             x, line = x + width, max(line, height)
         x, y, line = 0, y + line, 0
-    assert y <= atlas.height
-    return np.asarray(atlas), cells, pad / scale, scale
+    assert y + line <= atlas_h
+    rg = np.stack([np.asarray(crisp, np.uint8), np.asarray(halo, np.uint8)], axis=-1)
+    return rg, cells, pad / scale, scale
 
 
-def header(catalogue, members, centre, cells, pad, glyph_scale, rings):
+def header(catalogue, members, centre, giant, buckets, cells, pad, glyph_scale, rings):
     star_count = len(catalogue)
     member_rows = ",\n".join("  {" + ", ".join(f"{v!r}f" for v in row.tolist()) + "}" for row in catalogue[:CLUSTER_BRIGHT])
     centre_text = ", ".join(f"{float(np.float32(v))!r}f" for v in centre)
-    # The catalogue star of the red supergiant: the star nearest to that place on the sky.
-    ra, dec = np.radians(SUPERGIANT)
-    toward = np.array([np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)])
-    giant = int(np.argmax(catalogue[:, :3] @ toward / np.linalg.norm(catalogue[:, :3], axis=1)))
     giant_place = ", ".join(f"{v!r}f" for v in catalogue[giant, :3].tolist())
+    bucket_rows = ",\n".join(
+        f"  {{{s}, {c}, {q}, {cx:.4f}f, {cy:.4f}f, {cz:.4f}f, {r:.4f}f}}"
+        for s, c, q, cx, cy, cz, r in buckets
+    )
     rows = ",\n".join(f"  {{'{c}', {s}, {x}, {y}, {w}, {h}, {a:.4f}f}}" for c, s, x, y, w, h, a in cells)
     # Mean optical depth of the rings in RING_DEPTH steps from RING_IN to RING_OUT.
     depth = (rings[:, 3] * 4).reshape(RING_DEPTH, -1).mean(axis=1)
@@ -426,17 +585,23 @@ inline constexpr float Focal = {FOCAL:.6f}f;          // pixels per radian at 19
 inline constexpr float DiskInner = {R_IN:.1f}f, DiskOuter = {R_OUT:.1f}f;
 inline constexpr int NoiseWidth = {NOISE[0]}, NoiseHeight = {NOISE[1]};
 inline constexpr float NoiseGain = {NOISE_GAIN:.1f}f, SkyMax = {SKY_MAX:.2f}f;
-inline constexpr int Face = {FACE}, Stars = {star_count};
+inline constexpr int Face = {FACE}, Stars = {star_count}, StarStride = 24;
 // The red supergiant that the flight visits: row in the star file, and the place of that row in parsecs.
 inline constexpr int Supergiant = {giant};
 inline constexpr float SupergiantPlace[3] = {{{giant_place}}};
-// The star cluster that the flight visits: the centre in parsecs, the count of members (the first rows of the star
+// The star cluster that the flight visits: the centre in parsecs, the count of members (bucket 0 of the star
 // file), and a copy of the brightest rows (place in parsecs, light at 10 parsecs, colour). These members light the
 // dust of the cluster.
 inline constexpr float ClusterCentre[3] = {{{centre_text}}};
 inline constexpr int ClusterMembers = {members}, ClusterBright = {CLUSTER_BRIGHT};
 inline constexpr float ClusterStars[{CLUSTER_BRIGHT}][7] = {{
 {member_rows}
+}};
+// Conservative world-space spatial buckets for CPU frustum culling on unlensed passes. Bucket 0 holds the cluster.
+struct StarBucket {{ int start, count, quietCount; float cx, cy, cz, radius; }};
+inline constexpr int BucketCount = {len(buckets)};
+inline constexpr StarBucket StarBuckets[{len(buckets)}] = {{
+{bucket_rows}
 }};
 inline constexpr int PlanetWidth = {PLANET[0]}, PlanetHeight = {PLANET[1]}, RingCount = {RINGS}, MoonWidth = {MOON[0]}, MoonHeight = {MOON[1]};
 inline constexpr float PlanetPolar = {PLANET_POLAR:.3f}f, RingInner = {RING_IN:.2f}f, RingOuter = {RING_OUT:.2f}f;   // planet radii
@@ -453,7 +618,7 @@ inline constexpr float NebulaSeed = {NEBULA_SEED:.1f}f, ColumnMax = {COLUMN_MAX:
 inline constexpr float RingDepth[{RING_DEPTH}] = {{
 {depth_rows}
 }};
-inline constexpr int AtlasWidth = 2048, AtlasHeight = 512;
+inline constexpr int AtlasWidth = 2048, AtlasHeight = 1280, AtlasChannels = 2;
 inline constexpr float GlyphPad = {pad:.1f}f, GlyphScale = {glyph_scale:.1f}f;
 struct Glyph {{ char character; int set, x, y, width, height; float advance; }};
 inline constexpr Glyph Glyphs[] = {{
@@ -474,32 +639,34 @@ def main():
     import render_cosmos as rc
     wanted = lambda name: not args.only or name in args.only
     OUT.mkdir(parents=True, exist_ok=True)
-    catalogue, members, centre = stars(args.data / "hipparcos.tsv")
+    catalogue, packed_stars, members, centre, giant, buckets = stars(args.data / "hipparcos.tsv")
     atlas, cells, pad, glyph_scale = glyphs()
     if wanted("stars"):
-        write("stars.bin", (len(catalogue), 7, 0), catalogue)
+        write("stars.bin", (len(catalogue), 24, 0), packed_stars)
     if wanted("glyphs"):
-        write("glyphs.bin", (atlas.shape[1], atlas.shape[0], 1), atlas)
+        write("glyphs.bin", (atlas.shape[1], atlas.shape[0], 2), atlas, paeth_shape=(atlas.shape[0], atlas.shape[1], 2))
     if wanted("sky"):
-        write("sky.bin", (FACE, FACE, 3), sky_cube(rc, args.data / "milkyway_2020_4k.exr"))
+        write("sky.bin", (FACE, FACE, 3), sky_cube(rc, args.data / "milkyway_2020_4k.exr"), paeth_shape=(6 * FACE, FACE, 3))
     if wanted("gas"):
-        write("noise.bin", (NOISE[0], NOISE[1], 1), gas_texture(rc))
+        write("noise.bin", (NOISE[0], NOISE[1], 1), gas_texture(rc), paeth_shape=(NOISE[1], NOISE[0], 1))
     rings = ring_profile()
     if wanted("planet"):
-        write("planet.bin", (PLANET[0], PLANET[1], 3), coded(giant_surface(rc)))
+        write("planet.bin", (PLANET[0], PLANET[1], 3), coded(giant_surface(rc)), paeth_shape=(PLANET[1], PLANET[0], 3))
         write("rings.bin", (RINGS, 1, 4), coded(rings))
-        write("moon.bin", (MOON[0], MOON[1], 3), coded(moon_surface(rc)))
+        write("moon.bin", (MOON[0], MOON[1], 3), coded(moon_surface(rc)), paeth_shape=(MOON[1], MOON[0], 3))
     if wanted("nebula"):
         volume = cloud_volume()
-        write("clouds.bin", (CLOUDS, CLOUDS, 3), np.clip(np.round(volume * 255), 0, 255).astype(np.uint8))
+        write("clouds.bin", (CLOUDS, CLOUDS, 3), np.clip(np.round(volume * 255), 0, 255).astype(np.uint8),
+              paeth_shape=(CLOUDS * CLOUDS, CLOUDS, 3))
         # The column comes from the bytes of the noise, as the shaders read them.
-        write("nebula.bin", (NEBULA, NEBULA, 1), coded(nebula_column(np.round(volume * 255).astype(np.float32) / 255) / COLUMN_MAX))
+        write("nebula.bin", (NEBULA, NEBULA, 1), coded(nebula_column(np.round(volume * 255).astype(np.float32) / 255) / COLUMN_MAX),
+              paeth_shape=(NEBULA * NEBULA, NEBULA, 1))
     if wanted("galaxy"):
         top = Image.open(args.data / "milkyway_top.jpg").convert("RGB").resize((GALAXY_MAP, GALAXY_MAP), Image.LANCZOS)
-        write("galaxy.bin", (GALAXY_MAP, GALAXY_MAP, 3), np.asarray(top))
+        write("galaxy.bin", (GALAXY_MAP, GALAXY_MAP, 3), np.asarray(top), paeth_shape=(GALAXY_MAP, GALAXY_MAP, 3))
         write("galaxies.bin", (FAR_GALAXIES, 8, 0), far_galaxies())
     (ROOT / "src").mkdir(exist_ok=True)
-    (ROOT / "src/Baked.h").write_text(header(catalogue, members, centre, cells, pad, glyph_scale, rings))
+    (ROOT / "src/Baked.h").write_text(header(catalogue, members, centre, giant, buckets, cells, pad, glyph_scale, rings))
     print("stars", len(catalogue), "glyphs", len(cells))
 
 

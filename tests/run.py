@@ -1,19 +1,59 @@
 """Check the manifest and the baked data, then build and run the host scene checks outside the source tree."""
+import math
 import pathlib
 import re
 import struct
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
+import zlib
 
 root = pathlib.Path(__file__).resolve().parents[1]
 manifest = ET.parse(root / "addon.xml").getroot()
 assert manifest.find("extension[@point='xbmc.ui.screensaver']").get("library_linux") == "screensaver.starlight.so"
-# Every data file must carry the size that the generated header promises to the renderer.
+
+
+def unpaeth(raw, width, bpp):
+    stride = width * bpp
+    assert len(raw) % stride == 0
+    buf = bytearray(raw)
+    rows = len(buf) // stride
+    for row in range(rows):
+        base = row * stride
+        prev = base - stride
+        for i in range(stride):
+            left = buf[base + i - bpp] if i >= bpp else 0
+            up = buf[prev + i] if row > 0 else 0
+            ul = buf[prev + i - bpp] if (row > 0 and i >= bpp) else 0
+            p = left + up - ul
+            pa, pb, pc = abs(p - left), abs(p - up), abs(p - ul)
+            pred = left if (pa <= pb and pa <= pc) else (up if pb <= pc else ul)
+            buf[base + i] = (buf[base + i] + pred) & 0xFF
+    return bytes(buf)
+
+
+def load_sld2(path, expect_header, expect_bytes):
+    raw = path.read_bytes()
+    magic, d0, d1, d2, flags = struct.unpack_from("<5I", raw)
+    assert (magic, d0, d1, d2) == (0x32444C53,) + expect_header, (path.name, (magic, d0, d1, d2), expect_header)
+    body = raw[20:]
+    if flags == 0:
+        data = body
+    elif flags == 1:
+        data = zlib.decompress(body)
+    elif flags == 3:
+        data = unpaeth(zlib.decompress(body), d0, d2)
+    else:
+        raise AssertionError(f"unknown SLD2 flags {flags} in {path.name}")
+    assert len(data) == expect_bytes, (path.name, len(data), expect_bytes)
+    return data
+
+
+# Every data file must carry the header and uncompressed size that Baked.h promises to the renderer.
 baked = (root / "src/Baked.h").read_text()
 value = lambda name: int(re.search(r"\b%s = (\d+)" % name, baked)[1])
 expected = {
-    "stars.bin": ((value("Stars"), 7, 0), value("Stars") * 28),
+    "stars.bin": ((value("Stars"), value("StarStride"), 0), value("Stars") * value("StarStride")),
     "sky.bin": ((value("Face"), value("Face"), 3), 6 * value("Face") ** 2 * 3),
     "noise.bin": ((value("NoiseWidth"), value("NoiseHeight"), 1), value("NoiseWidth") * value("NoiseHeight")),
     "planet.bin": ((value("PlanetWidth"), value("PlanetHeight"), 3), value("PlanetWidth") * value("PlanetHeight") * 3),
@@ -23,26 +63,48 @@ expected = {
     "nebula.bin": ((value("NebulaSize"), value("NebulaSize"), 1), value("NebulaSize") ** 3),
     "galaxy.bin": ((value("GalaxyMap"), value("GalaxyMap"), 3), value("GalaxyMap") ** 2 * 3),
     "galaxies.bin": ((value("FarGalaxies"), 8, 0), value("FarGalaxies") * 32),
-    "glyphs.bin": ((value("AtlasWidth"), value("AtlasHeight"), 1), value("AtlasWidth") * value("AtlasHeight")),
+    "glyphs.bin": ((value("AtlasWidth"), value("AtlasHeight"), value("AtlasChannels")),
+                   value("AtlasWidth") * value("AtlasHeight") * value("AtlasChannels")),
 }
+unpacked = {}
 for name, (header, size) in expected.items():
-    data = (root / "resources/data" / name).read_bytes()
-    assert struct.unpack_from("<4I", data) == (0x31444C53,) + header, name
-    assert len(data) == 16 + size, name
-# The star shader and the scene trust the order of the star file. The members of the star cluster come first, the
-# brightest member first: the shader gives these rows the light cap of the cluster, and the header holds a copy of
-# the brightest rows for the scene. The other stars follow in the order of their light as seen from the Sun: the
-# Quiet sky style draws the first quarter of the file. The header names the row of the red supergiant.
-stars = list(struct.iter_unpack("<7f", (root / "resources/data/stars.bin").read_bytes()[16:]))
+    unpacked[name] = load_sld2(root / "resources/data" / name, header, size)
+
+# Check star buckets, cluster members, Quiet sky share, and Supergiant row.
+stars = list(struct.iter_unpack("<4f4H", unpacked["stars.bin"]))
 numbers = lambda name: [float(v) for v in re.findall(r"(-?\d[\d.e+-]*)f\b", re.search(r"\b%s(?:\[\d+\])* = \{(.*?)\};" % name, baked, re.S)[1])]
 centre, members = numbers("ClusterCentre"), value("ClusterMembers")
-# The bake keeps every member within 9 parsecs of the centre on each axis.
+# Bucket 0 holds every cluster member within 9 parsecs of ClusterCentre, brightest first.
 assert all(abs(star[axis] - centre[axis]) <= 9 for star in stars[:members] for axis in range(3)), "a row before ClusterMembers is not a member"
 assert all(stars[n][3] >= stars[n + 1][3] for n in range(members - 1)), "the members are not in the order of their light"
-assert numbers("ClusterStars") == [v for star in stars[:value("ClusterBright")] for v in star], "ClusterStars is not the start of the star file"
-seen = [star[3] / sum(v * v for v in star[:3]) for star in stars[members:]]
-assert all(seen[n] >= seen[n + 1] * (1 - 1e-4) for n in range(len(seen) - 1)), "the stars after the members are not in the order of their light"
+cluster_bright = numbers("ClusterStars")
+for idx in range(value("ClusterBright")):
+    row = stars[idx]
+    want = cluster_bright[idx * 7 : (idx + 1) * 7]
+    assert list(row[:4]) == want[:4], f"ClusterStars[{idx}] position/light mismatch"
+    for ch in range(3):
+        assert abs(row[4 + ch] / 65535.0 - want[4 + ch]) < 2e-5, f"ClusterStars[{idx}] colour mismatch"
+
+bucket_block = re.search(r"\bStarBuckets\[\d+\] = \{(.*?)\};", baked, re.S)[1]
+buckets = [
+    (int(m[1]), int(m[2]), int(m[3]), float(m[4]), float(m[5]), float(m[6]), float(m[7]))
+    for m in re.finditer(r"\{(\d+),\s*(\d+),\s*(\d+),\s*(-?[\d.e+-]+)f,\s*(-?[\d.e+-]+)f,\s*(-?[\d.e+-]+)f,\s*(-?[\d.e+-]+)f\}", bucket_block)
+]
+assert len(buckets) == value("BucketCount"), "bucket count mismatch"
+assert buckets[0][:3] == (0, members, members), "bucket 0 must hold all cluster members"
+cursor = 0
+quiet_total = 0
+for start, count, qcount, cx, cy, cz, radius in buckets:
+    assert start == cursor and count > 0 and 0 <= qcount <= count, (start, cursor, count, qcount)
+    for row in stars[start : start + count]:
+        dist = math.sqrt((row[0] - cx) ** 2 + (row[1] - cy) ** 2 + (row[2] - cz) ** 2)
+        assert dist <= radius + 1e-2, f"star outside bucket sphere: {dist} > {radius}"
+    cursor += count
+    quiet_total += qcount
+assert cursor == len(stars), "buckets do not cover stars.bin"
+assert abs((quiet_total - members) / (len(stars) - members) - 0.25) < 0.01, "quiet share drifted from 25%"
 assert list(stars[value("Supergiant")][:3]) == numbers("SupergiantPlace"), "the row Supergiant is not at SupergiantPlace"
+
 with tempfile.TemporaryDirectory(prefix="starlight-host-") as build:
     subprocess.run(["cmake", "-S", str(root), "-B", build,
                     "-DSTARLIGHT_BUILD_ADDON=OFF", "-DCMAKE_BUILD_TYPE=Release"], check=True)

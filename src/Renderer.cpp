@@ -2,11 +2,14 @@
 #include "Baked.h"
 #include "Shaders.h"
 #include <GLES3/gl3.h>
+#include <zlib.h>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <tuple>
 namespace starlight
 {
 namespace
@@ -139,15 +142,80 @@ void Renderer::Text(std::vector<float>& quads, const std::string& text, int set,
 
 bool Renderer::Load(const std::string& path, unsigned expect[3], std::vector<unsigned char>& data, size_t bytes)
 {
-  std::ifstream file(path, std::ios::binary);
-  unsigned header[4] = {};
-  data.resize(bytes);
-  if (!file.read(reinterpret_cast<char*>(header), sizeof(header)) || header[0] != baked::Magic
-      || std::memcmp(header + 1, expect, 3 * sizeof(unsigned)) != 0
-      || !file.read(reinterpret_cast<char*>(data.data()), bytes) || file.peek() != std::ifstream::traits_type::eof())
+  std::ifstream file(path, std::ios::binary | std::ios::ate);
+  if (!file)
   {
     m_error = "invalid data file " + path;
     return false;
+  }
+  const std::streamoff total = file.tellg();
+  if (total < 20)
+  {
+    m_error = "invalid data file " + path;
+    return false;
+  }
+  file.seekg(0, std::ios::beg);
+  unsigned header[5] = {};
+  if (!file.read(reinterpret_cast<char*>(header), sizeof(header)) || header[0] != baked::Magic
+      || std::memcmp(header + 1, expect, 3 * sizeof(unsigned)) != 0)
+  {
+    m_error = "invalid data file " + path;
+    return false;
+  }
+  const unsigned flags = header[4];
+  const size_t payloadBytes = static_cast<size_t>(total - 20);
+  data.resize(bytes);
+  if ((flags & 1u) == 0)
+  {
+    if (flags != 0 || payloadBytes != bytes || !file.read(reinterpret_cast<char*>(data.data()), bytes))
+    {
+      m_error = "invalid data file " + path;
+      return false;
+    }
+    return true;
+  }
+  if (flags != 1u && flags != 3u)
+  {
+    m_error = "invalid data file " + path;
+    return false;
+  }
+  std::vector<unsigned char> compressed(payloadBytes);
+  if (!file.read(reinterpret_cast<char*>(compressed.data()), payloadBytes))
+  {
+    m_error = "invalid data file " + path;
+    return false;
+  }
+  uLongf destLen = static_cast<uLongf>(bytes);
+  if (uncompress(data.data(), &destLen, compressed.data(), static_cast<uLong>(payloadBytes)) != Z_OK || destLen != bytes)
+  {
+    m_error = "invalid compressed data " + path;
+    return false;
+  }
+  if (flags & 2u)
+  {
+    const size_t bpp = expect[2];
+    const size_t stride = static_cast<size_t>(expect[0]) * bpp;
+    if (bpp == 0 || stride == 0 || bytes % stride != 0)
+    {
+      m_error = "invalid filtered data " + path;
+      return false;
+    }
+    const size_t rows = bytes / stride;
+    for (size_t row = 0; row < rows; ++row)
+    {
+      unsigned char* cur = data.data() + row * stride;
+      const unsigned char* prev = row > 0 ? cur - stride : nullptr;
+      for (size_t i = 0; i < stride; ++i)
+      {
+        const int left = i >= bpp ? cur[i - bpp] : 0;
+        const int up = prev ? prev[i] : 0;
+        const int ul = (prev && i >= bpp) ? prev[i - bpp] : 0;
+        const int p = left + up - ul;
+        const int pa = std::abs(p - left), pb = std::abs(p - up), pc = std::abs(p - ul);
+        const int pred = (pa <= pb && pa <= pc) ? left : (pb <= pc ? up : ul);
+        cur[i] = static_cast<unsigned char>((cur[i] + pred) & 0xFF);
+      }
+    }
   }
   return true;
 }
@@ -221,18 +289,18 @@ bool Renderer::Init(const std::string& dataFolder)
   m_error.clear();
   glGetIntegerv(GL_FRAMEBUFFER_BINDING, &m_screen);
   std::vector<unsigned char> stars, sky, noise, atlas, planet, rings, moon, clouds, column, map, far;
-  unsigned starHeader[3] = {baked::Stars, 7, 0}, skyHeader[3] = {baked::Face, baked::Face, 3};
-  unsigned noiseHeader[3] = {baked::NoiseWidth, baked::NoiseHeight, 1}, atlasHeader[3] = {baked::AtlasWidth, baked::AtlasHeight, 1};
+  unsigned starHeader[3] = {baked::Stars, baked::StarStride, 0}, skyHeader[3] = {baked::Face, baked::Face, 3};
+  unsigned noiseHeader[3] = {baked::NoiseWidth, baked::NoiseHeight, 1}, atlasHeader[3] = {baked::AtlasWidth, baked::AtlasHeight, baked::AtlasChannels};
   unsigned planetHeader[3] = {baked::PlanetWidth, baked::PlanetHeight, 3}, ringHeader[3] = {baked::RingCount, 1, 4};
   unsigned moonHeader[3] = {baked::MoonWidth, baked::MoonHeight, 3};
   unsigned cloudHeader[3] = {baked::CloudSize, baked::CloudSize, 3}, columnHeader[3] = {baked::NebulaSize, baked::NebulaSize, 1};
   unsigned mapHeader[3] = {baked::GalaxyMap, baked::GalaxyMap, 3}, farHeader[3] = {baked::FarGalaxies, 8, 0};
   const size_t cloudCells = static_cast<size_t>(baked::CloudSize) * baked::CloudSize * baked::CloudSize;
   const size_t columnCells = static_cast<size_t>(baked::NebulaSize) * baked::NebulaSize * baked::NebulaSize;
-  if (!Load(dataFolder + "stars.bin", starHeader, stars, static_cast<size_t>(baked::Stars) * 7 * sizeof(float))
+  if (!Load(dataFolder + "stars.bin", starHeader, stars, static_cast<size_t>(baked::Stars) * baked::StarStride)
       || !Load(dataFolder + "sky.bin", skyHeader, sky, static_cast<size_t>(6) * baked::Face * baked::Face * 3)
       || !Load(dataFolder + "noise.bin", noiseHeader, noise, static_cast<size_t>(baked::NoiseWidth) * baked::NoiseHeight)
-      || !Load(dataFolder + "glyphs.bin", atlasHeader, atlas, static_cast<size_t>(baked::AtlasWidth) * baked::AtlasHeight)
+      || !Load(dataFolder + "glyphs.bin", atlasHeader, atlas, static_cast<size_t>(baked::AtlasWidth) * baked::AtlasHeight * baked::AtlasChannels)
       || !Load(dataFolder + "planet.bin", planetHeader, planet, static_cast<size_t>(baked::PlanetWidth) * baked::PlanetHeight * 3)
       || !Load(dataFolder + "rings.bin", ringHeader, rings, static_cast<size_t>(baked::RingCount) * 4)
       || !Load(dataFolder + "moon.bin", moonHeader, moon, static_cast<size_t>(baked::MoonWidth) * baked::MoonHeight * 3)
@@ -288,7 +356,7 @@ bool Renderer::Init(const std::string& dataFolder)
   glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
   glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
   m_noise = Texture2D(GL_R8, baked::NoiseWidth, baked::NoiseHeight, GL_RED, GL_UNSIGNED_BYTE, noise.data(), true, true);
-  m_atlas = Texture2D(GL_R8, baked::AtlasWidth, baked::AtlasHeight, GL_RED, GL_UNSIGNED_BYTE, atlas.data(), true, false);
+  m_atlas = Texture2D(GL_RG8, baked::AtlasWidth, baked::AtlasHeight, GL_RG, GL_UNSIGNED_BYTE, atlas.data(), true, false);
   m_planetMap = Texture2D(GL_RGB8, baked::PlanetWidth, baked::PlanetHeight, GL_RGB, GL_UNSIGNED_BYTE, planet.data(), true, true);
   m_ringMap = Texture2D(GL_RGBA8, baked::RingCount, 1, GL_RGBA, GL_UNSIGNED_BYTE, rings.data(), true, false);
   m_moonMap = Texture2D(GL_RGB8, baked::MoonWidth, baked::MoonHeight, GL_RGB, GL_UNSIGNED_BYTE, moon.data(), true, true);
@@ -552,20 +620,58 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     glBindTexture(GL_TEXTURE_2D, 0);
   }
 
-  // 2. The stars, each at a place in space, as additive points.
-  glEnable(GL_BLEND);
-  glBlendFunc(GL_ONE, GL_ONE);
-  glUseProgram(m_field);
-  vec3(m_field, "uEye", frame.eye);
-  glUniform3f(At(m_field, "uCap"), StarCap, ClusterCap, static_cast<float>(baked::ClusterMembers));
-  glUniform2f(At(m_field, "uHide"), static_cast<float>(baked::Supergiant), frame.star.disc);
-  Bind(At(m_field, "uImages"), 0, GL_TEXTURE_2D, m_images);
-  glEnableVertexAttribArray(1);
-  glBindBuffer(GL_ARRAY_BUFFER, m_starBuffer);
-  glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 7 * sizeof(float), nullptr);
-  glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 7 * sizeof(float), reinterpret_cast<void*>(4 * sizeof(float)));
-  lights(m_field, frame.fade * frame.stars, settings.deep ? baked::Stars : baked::Stars / 4);
-  glDisableVertexAttribArray(1);
+  // 2. The stars, each at a place in space, as additive points. Spatial buckets allow conservative frustum culling
+  // on unlensed frames, while Quiet sky draws each bucket's exact share of the global top-25% set (plus all cluster members).
+  if (frame.stars > 0 && frame.fade > 0)
+  {
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE);
+    glUseProgram(m_field);
+    vec3(m_field, "uEye", frame.eye);
+    glUniform3f(At(m_field, "uCap"), StarCap, ClusterCap, static_cast<float>(baked::ClusterMembers));
+    glUniform2f(At(m_field, "uHide"), static_cast<float>(baked::Supergiant), frame.star.disc);
+    Bind(At(m_field, "uImages"), 0, GL_TEXTURE_2D, m_images);
+    glEnableVertexAttribArray(1);
+    glBindBuffer(GL_ARRAY_BUFFER, m_starBuffer);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, baked::StarStride, nullptr);
+    glVertexAttribPointer(1, 3, GL_UNSIGNED_SHORT, GL_TRUE, baked::StarStride, reinterpret_cast<void*>(4 * sizeof(float)));
+    glUniformMatrix3fv(At(m_field, "uView"), 1, GL_FALSE, view);
+    vec3(m_field, "uHole", toHole);
+    glUniform1f(At(m_field, "uPixel"), pixel);
+    const float starGain = frame.fade * frame.stars;
+    if (!lens)
+    {
+      const float cosX = 1 / std::sqrt(1 + tanX * tanX), sinX = tanX * cosX;
+      const float cosY = 1 / std::sqrt(1 + tanY * tanY), sinY = tanY * cosY;
+      glUniform4f(At(m_field, "uPass"), 0.0f, starGain, m_shadow, 0.0f);
+      for (int i = 0; i < baked::BucketCount; ++i)
+      {
+        const baked::StarBucket& b = baked::StarBuckets[i];
+        const int drawCount = settings.deep ? b.count : b.quietCount;
+        if (drawCount <= 0) continue;
+        const Vec3 p{b.cx - frame.eye.x, b.cy - frame.eye.y, b.cz - frame.eye.z};
+        const float z = Dot(p, frame.forward);
+        const float pad = b.radius + 0.03f * std::max(z, 0.0f);
+        if (z + pad <= 0) continue;
+        const float x = std::fabs(Dot(p, frame.right)), y = std::fabs(Dot(p, frame.up));
+        if (x * cosX - z * sinX > pad || y * cosY - z * sinY > pad) continue;
+        glDrawArrays(GL_POINTS, b.start, drawCount);
+      }
+    }
+    else
+    {
+      for (int second = 0; second <= 1; ++second)
+      {
+        glUniform4f(At(m_field, "uPass"), static_cast<float>(second), starGain, m_shadow, 1.0f);
+        if (settings.deep)
+          glDrawArrays(GL_POINTS, 0, baked::Stars);
+        else
+          for (int i = 0; i < baked::BucketCount; ++i)
+            if (baked::StarBuckets[i].quietCount > 0) glDrawArrays(GL_POINTS, baked::StarBuckets[i].start, baked::StarBuckets[i].quietCount);
+      }
+    }
+    glDisableVertexAttribArray(1);
+  }
 
   if (disk)
   {
@@ -785,17 +891,32 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     Text(colon, ":", 0, left + 146, top, 120, 0, 0);
     if (clock.month >= 1 && clock.month <= 12) Text(date, baked::Months[clock.month - 1], 1, left + 138, top + 116, 40, 7.48f, 1);
     Text(date, clock.day, 1, left + 154, top + 116, 40, 7.48f, -1);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    // Premultiplied adaptive dark halo behind glyphs (invisible on black space) + subtle theme_accent tint on date/colon.
+    float acc[3];
+    for (int i = 0; i < 3; ++i) acc[i] = std::pow(std::clamp(settings.accent[i], 0.0f, 1.0f), 1.0f / 2.2f);
+    const float luma = 0.2126f * acc[0] + 0.7152f * acc[1] + 0.0722f * acc[2];
+    const float lift = luma < 0.55f ? (0.55f - luma) / std::max(1.0f - luma, 0.01f) : 0.0f;
+    float dateRgb[3], digitRgb[3];
+    for (int i = 0; i < 3; ++i)
+    {
+      const float lifted = acc[i] + (0.96f - acc[i]) * lift;
+      dateRgb[i] = lifted * 0.78f + 0.96f * 0.22f;
+      digitRgb[i] = 0.96f * 0.82f + lifted * 0.18f;
+    }
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(m_glyph);
     Bind(At(m_glyph, "uAtlas"), 0, GL_TEXTURE_2D, m_atlas);
+    Bind(At(m_glyph, "uScene"), 1, GL_TEXTURE_2D, m_scene.texture);
     glBindBuffer(GL_ARRAY_BUFFER, m_textBuffer);
     glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, nullptr);
-    const std::pair<const std::vector<float>*, float> runs[] = {{&digits, 0.34f}, {&colon, 0.24f}, {&date, 0.26f}};
-    for (const auto& [quads, alpha] : runs)
+    struct Run { const std::vector<float>* quads; float alpha, ceiling; const float* rgb; };
+    const Run runs[] = {{&digits, 0.34f, 0.86f, digitRgb}, {&colon, 0.24f, 0.65f, dateRgb}, {&date, 0.28f, 0.78f, dateRgb}};
+    for (const Run& run : runs)
     {
-      glBufferData(GL_ARRAY_BUFFER, quads->size() * sizeof(float), quads->data(), GL_STREAM_DRAW);
-      glUniform4f(At(m_glyph, "uColour"), 244 / 255.0f, 247 / 255.0f, 251 / 255.0f, alpha * frame.clockFade);
-      glDrawArrays(GL_TRIANGLES, 0, static_cast<int>(quads->size() / 4));
+      glBufferData(GL_ARRAY_BUFFER, run.quads->size() * sizeof(float), run.quads->data(), GL_STREAM_DRAW);
+      glUniform4f(At(m_glyph, "uColour"), run.rgb[0], run.rgb[1], run.rgb[2], run.alpha * frame.clockFade);
+      glUniform3f(At(m_glyph, "uAdapt"), m_exposure, frame.clockFade, run.ceiling);
+      glDrawArrays(GL_TRIANGLES, 0, static_cast<int>(run.quads->size() / 4));
     }
   }
 
