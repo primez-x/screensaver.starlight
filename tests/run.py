@@ -62,6 +62,8 @@ expected = {
     "moon.bin": ((value("MoonWidth"), value("MoonHeight"), 3), value("MoonWidth") * value("MoonHeight") * 3),
     "clouds.bin": ((value("CloudSize"), value("CloudSize"), 3), value("CloudSize") ** 3 * 3),
     "nebula.bin": ((value("NebulaSize"), value("NebulaSize"), 1), value("NebulaSize") ** 3),
+    "nebula_skip.bin": ((value("SkipSize"), value("SkipSize"), 1), value("SkipSize") ** 3),
+    "cluster_skip.bin": ((value("SkipSize"), value("SkipSize"), 1), value("SkipSize") ** 3),
     "galaxy.bin": ((value("GalaxyMap"), value("GalaxyMap"), 3), value("GalaxyMap") ** 2 * 3),
     "galaxies.bin": ((value("FarGalaxies"), 8, 0), value("FarGalaxies") * 32),
     "glyphs.bin": ((value("AtlasWidth"), value("AtlasHeight"), value("AtlasChannels")),

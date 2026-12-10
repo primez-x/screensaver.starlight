@@ -158,11 +158,11 @@ inline constexpr float PlanetPolar = 0.902f, RingInner = 1.20f, RingOuter = 2.36
 // the centre of the galaxy lies above the Sun), the width of the picture in kiloparsecs. The count of far galaxies.
 inline constexpr int GalaxyMap = 2048, FarGalaxies = 900;
 inline constexpr float GalaxySun[2] = {0.5f, 0.6903f}, GalaxyWidth = 40.8f;
-inline constexpr int CloudSize = 128, NebulaSize = 128;
-// The nebula, in nebula radii: half size of the column cube, place of the star group, offset into the cloud noise,
-// and the gas column of column texel 255.
+inline constexpr int CloudSize = 128, NebulaSize = 128, SkipSize = 64;
+// The nebula and cluster dust: half sizes, star group, cloud offsets, and gas column scale.
 inline constexpr float NebulaHalf = 1.08f, NebulaStar[3] = {0.05f, -0.02f, 0.06f};
-inline constexpr float NebulaSeed = 0.0f, ColumnMax = 1.0f;
+inline constexpr float NebulaSeed = 0.0f, ColumnMax = 1.0f, ClusterHalf = 1.0f;
+inline constexpr float ClusterFibres = 0.93f, ClusterSeed = 0.37f;
 // Optical depth of the rings in even steps from RingInner to RingOuter.
 inline constexpr float RingDepth[256] = {
   0.0000f, 0.0000f, 0.0000f, 0.0000f, 0.0000f, 0.0000f, 0.0000f, 0.0000f, 0.0051f, 0.0681f, 0.0832f, 0.0849f, 0.0547f, 0.1148f, 0.2342f, 0.0694f,

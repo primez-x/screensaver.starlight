@@ -50,12 +50,16 @@ RINGS = 4096                           # samples of the ring profile
 RING_IN, RING_OUT = 1.20, 2.36         # ends of the ring profile in planet radii
 RING_DEPTH = 256                       # samples of the ring depth in Baked.h, for the light of the star behind the rings
 MOON = (1024, 512)                     # surface map of a moon
-CLOUDS = 128                           # samples per edge of the tiling cloud noise of the nebula
+CLOUDS = 128                           # samples per edge of the tiling cloud noise
 NEBULA = 128                           # samples per edge of the gas column of the nebula
 NEBULA_HALF = 1.08                     # half size of the column cube in nebula radii
 NEBULA_STAR = (0.05, -0.02, 0.06)      # place of the star group in nebula radii
 NEBULA_SEED = 0.0                      # offset into the cloud noise
 COLUMN_MAX = 1.0                       # gas column of column texel 255, on a square-root scale
+SKIP_SIZE = 64                         # samples per edge of the conservative empty-space skip maps
+CLUSTER_HALF = 1.0                     # half size of the cluster dust cube in cluster radii
+CLUSTER_FIBRES = 0.93                  # strength of the fibre stretch along the cluster dust filaments
+CLUSTER_SEED = 0.37                    # offset into the cloud noise for the cluster dust
 SUPERGIANT = (88.7929, 7.4071)         # ICRS place on the sky of the red supergiant that the flight visits (Betelgeuse)
 # The star cluster that the flight visits, the Pleiades: place on the sky, distance in parsecs, the window on the sky in
 # degrees and the parallax range in milliarcseconds that select the members of the catalogue.
@@ -551,18 +555,93 @@ def nebula_density(volume, p):
     return np.clip(d, 0, 1.5) * (1 + 2.6 * clump) * hollow * (1 - smoothstep(.95, 1.05, r))
 
 
-def nebula_column(volume):
-    """Gas column from each place of the column cube to the star group: the ultraviolet light of the stars dims along that line."""
+def _dilate3(mask, steps=1):
+    out = mask.copy()
+    for _ in range(steps):
+        nxt = out.copy()
+        for axis in (0, 1, 2):
+            a, b = [slice(None)] * 3, [slice(None)] * 3
+            a[axis], b[axis] = slice(1, None), slice(None, -1)
+            nxt[tuple(a)] |= out[tuple(b)]
+            nxt[tuple(b)] |= out[tuple(a)]
+        out = nxt
+    return out
+
+
+def _skip_map(fine_occ):
+    """Exact 3-pass separable Euclidean distance skip map on SKIP_SIZE^3 from a fine boolean occupancy grid.
+
+    0 = occupied cell (must evaluate density); 1 = empty cell adjacent to cloud (skip density, step +1);
+    2..255 = empty cell with guaranteed safe skip distance ((v - 1) / 254) * (2 * half_size).
+    """
+    n = fine_occ.shape[0]
+    assert n % SKIP_SIZE == 0
+    block = n // SKIP_SIZE
+    occ = fine_occ.reshape(SKIP_SIZE, block, SKIP_SIZE, block, SKIP_SIZE, block).any(axis=(1, 3, 5))
+    inf = 100000
+    dist = np.where(occ, 0, inf).astype(np.int32)
+    idx = np.arange(SKIP_SIZE, dtype=np.int32)
+    sq = (idx[:, None] - idx[None, :]) ** 2
+    # 3 separable exact 1D passes on 64^3 (exact squared Euclidean distance to nearest occupied cell).
+    dist = (dist[:, :, :, None] + sq[None, None, :, :]).min(axis=2)
+    dist = (dist[:, :, None, :] + sq[None, :, :, None]).min(axis=1)
+    dist = (dist[:, None, :, :] + sq[:, :, None, None]).min(axis=0)
+    safe_cells = np.sqrt(dist.astype(np.float64)) - 1.733
+    encoded = np.where(safe_cells <= 0.0, 1, np.clip(1 + np.floor(safe_cells / SKIP_SIZE * 254.0), 1, 255)).astype(np.uint8)
+    encoded[occ] = 0
+    return encoded
+
+
+def nebula_assets(volume):
+    """Baked gas column (NEBULA^3 R8, masked to the dilated occupancy shell) and SKIP_SIZE^3 conservative skip map."""
     span = ((np.arange(NEBULA, dtype=np.float32) + .5) / NEBULA * 2 - 1) * NEBULA_HALF
     star = np.array(NEBULA_STAR, np.float32)
-    out = np.zeros((NEBULA, NEBULA, NEBULA), np.float32)
-    for iz, z in enumerate(span):                                 # one slice at a time keeps the memory small
+    # Mark every fine voxel where positive nebula gas is possible (d_base > -1.08 and r < 1.05), then dilate by 2
+    # voxels so neither sub-voxel high-frequency creases nor GL_LINEAR column corners ever miss an active voxel.
+    env = np.zeros((NEBULA, NEBULA, NEBULA), dtype=bool)
+    for iz, z in enumerate(span):
         y, x = np.meshgrid(span, span, indexing="ij")
         p = np.stack([x.ravel(), y.ravel(), np.full(x.size, z, np.float32)], -1)
+        q = p + NEBULA_SEED
+        q2 = q + .95 * (sample3(volume, q * .19) - .5)
+        n_coarse = .56 * sample3(volume, q2 * .43)[:, 0] + .28 * sample3(volume, q2 * 1.19 + .37)[:, 1]
+        r = np.linalg.norm(p * np.array((1.0, 1.18, 1.08), np.float32), axis=1)
+        body = 1.0 - smoothstep(.30, 1.0, r)
+        lumpy = r * (1.0 + .9 * (sample3(volume, q * .27 + .19)[:, 1] - .5))
+        d_base = (n_coarse - .5) * 5.2 + body * 1.5 - .95 - 2.4 * smoothstep(.50, .95, lumpy) - 3.0 * smoothstep(.80, 1.0, r)
+        env[iz] = ((d_base > -1.08) & (r < 1.05)).reshape(NEBULA, NEBULA)
+    shell = _dilate3(env, steps=2)
+    col = np.zeros((NEBULA, NEBULA, NEBULA), np.float32)
+    for iz, z in enumerate(span):
+        mask = shell[iz]
+        if not mask.any():
+            continue
+        iy, ix = np.nonzero(mask)
+        p = np.stack([span[ix], span[iy], np.full(ix.size, z, np.float32)], -1)
         to_star = star - p
-        column = sum(nebula_density(volume, p + to_star * ((j + .5) / 5)) for j in range(5))
-        out[iz] = (column * np.linalg.norm(to_star, axis=1) / 5).reshape(NEBULA, NEBULA)
-    return out
+        acc = sum(nebula_density(volume, p + to_star * ((j + .5) / 5)) for j in range(5))
+        col[iz, iy, ix] = acc * np.linalg.norm(to_star, axis=1) / 5
+    return coded(col / COLUMN_MAX), _skip_map(shell)
+
+
+def cluster_skip(volume):
+    """Conservative SKIP_SIZE^3 empty-space distance map for cluster dust (zero missed sub-voxel filaments)."""
+    n = NEBULA
+    span = ((np.arange(n, dtype=np.float32) + .5) / n * 2 - 1) * CLUSTER_HALF
+    along = np.array((0.8, 0.5, 0.33), np.float32)
+    along /= np.linalg.norm(along)
+    env = np.zeros((n, n, n), dtype=bool)
+    for iz, z in enumerate(span):
+        y, x = np.meshgrid(span, span, indexing="ij")
+        p = np.stack([x.ravel(), y.ravel(), np.full(x.size, z, np.float32)], -1)
+        q = p + CLUSTER_SEED
+        q = q + .5 * (sample3(volume, q * .23) - .5)
+        squeezed = q - along[None, :] * ((q @ along)[:, None] * CLUSTER_FIBRES)
+        sheets = sample3(volume, squeezed * .9)[:, 0]
+        r = np.linalg.norm(p, axis=1)
+        c_base = (sheets - .51) * 5.0 - 2.4 * smoothstep(.45, 1.0, r)
+        env[iz] = ((c_base > -0.92) & (r < 1.0)).reshape(n, n)
+    return _skip_map(_dilate3(env, steps=2))
 
 
 # ------------------------------------------------------------------ clock glyphs
@@ -651,11 +730,11 @@ inline constexpr float PlanetPolar = {PLANET_POLAR:.3f}f, RingInner = {RING_IN:.
 // the centre of the galaxy lies above the Sun), the width of the picture in kiloparsecs. The count of far galaxies.
 inline constexpr int GalaxyMap = {GALAXY_MAP}, FarGalaxies = {FAR_GALAXIES};
 inline constexpr float GalaxySun[2] = {{{GALAXY_SUN[0]}f, {GALAXY_SUN[1]}f}}, GalaxyWidth = {GALAXY_WIDTH}f;
-inline constexpr int CloudSize = {CLOUDS}, NebulaSize = {NEBULA};
-// The nebula, in nebula radii: half size of the column cube, place of the star group, offset into the cloud noise,
-// and the gas column of column texel 255.
+inline constexpr int CloudSize = {CLOUDS}, NebulaSize = {NEBULA}, SkipSize = {SKIP_SIZE};
+// The nebula and cluster dust: half sizes, star group, cloud offsets, and gas column scale.
 inline constexpr float NebulaHalf = {NEBULA_HALF:.2f}f, NebulaStar[3] = {{{NEBULA_STAR[0]:.2f}f, {NEBULA_STAR[1]:.2f}f, {NEBULA_STAR[2]:.2f}f}};
-inline constexpr float NebulaSeed = {NEBULA_SEED:.1f}f, ColumnMax = {COLUMN_MAX:.1f}f;
+inline constexpr float NebulaSeed = {NEBULA_SEED:.1f}f, ColumnMax = {COLUMN_MAX:.1f}f, ClusterHalf = {CLUSTER_HALF:.1f}f;
+inline constexpr float ClusterFibres = {CLUSTER_FIBRES:.2f}f, ClusterSeed = {CLUSTER_SEED:.2f}f;
 // Optical depth of the rings in even steps from RingInner to RingOuter.
 inline constexpr float RingDepth[{RING_DEPTH}] = {{
 {depth_rows}
@@ -700,11 +779,14 @@ def main():
         write("moon.bin", (MOON[0], MOON[1], 3), coded(moon_surface(rc)), paeth_shape=(MOON[1], MOON[0], 3))
     if wanted("nebula"):
         volume = cloud_volume()
-        write("clouds.bin", (CLOUDS, CLOUDS, 3), np.clip(np.round(volume * 255), 0, 255).astype(np.uint8),
-              paeth_shape=(CLOUDS * CLOUDS, CLOUDS, 3))
-        # The column comes from the bytes of the noise, as the shaders read them.
-        write("nebula.bin", (NEBULA, NEBULA, 1), coded(nebula_column(np.round(volume * 255).astype(np.float32) / 255) / COLUMN_MAX),
-              paeth_shape=(NEBULA * NEBULA, NEBULA, 1))
+        vol_u8 = np.clip(np.round(volume * 255), 0, 255).astype(np.uint8)
+        vol_f = vol_u8.astype(np.float32) / 255.0
+        write("clouds.bin", (CLOUDS, CLOUDS, 3), vol_u8, paeth_shape=(CLOUDS * CLOUDS, CLOUDS, 3))
+        # Bake exact masked nebula gas column (R8) and conservative 64^3 empty-space skip maps for nebula and cluster.
+        neb_col, neb_skip = nebula_assets(vol_f)
+        write("nebula.bin", (NEBULA, NEBULA, 1), neb_col, paeth_shape=(NEBULA * NEBULA, NEBULA, 1))
+        write("nebula_skip.bin", (SKIP_SIZE, SKIP_SIZE, 1), neb_skip)
+        write("cluster_skip.bin", (SKIP_SIZE, SKIP_SIZE, 1), cluster_skip(vol_f))
     if wanted("galaxy"):
         top = Image.open(args.data / "milkyway_top.jpg").convert("RGB").resize((GALAXY_MAP, GALAXY_MAP), Image.LANCZOS)
         write("galaxy.bin", (GALAXY_MAP, GALAXY_MAP, 3), np.asarray(top), paeth_shape=(GALAXY_MAP, GALAXY_MAP, 3))

@@ -50,7 +50,7 @@ private:
   Target m_scene, m_cloud[2], m_glow[4][2], m_meter, m_packed;  // m_cloud: a cloud marches at half the size of the scene
   unsigned m_quadBuffer = 0, m_starBuffer = 0, m_bodyBuffer = 0, m_textBuffer = 0, m_farBuffer = 0, m_reads[2] = {};
   unsigned m_cube = 0, m_noise = 0, m_atlas = 0, m_bend = 0, m_images = 0, m_geo = 0, m_phase = 0, m_planetMap = 0, m_ringMap = 0, m_moonMap = 0;
-  unsigned m_clouds = 0, m_column = 0;       // volumes of the nebula: cloud noise and gas column
+  unsigned m_clouds = 0, m_column = 0, m_nebulaSkip = 0, m_clusterSkip = 0;  // 3D volumes and 64^3 empty-space skip maps
   unsigned m_map = 0;                        // top view of the galaxy
   // The light path tables in m_bend and m_images hold the camera state `m_camera`; m_phase holds disk phases lazily.
   // `m_tableRadius`/`m_tableSpeed` and `m_phaseRadius`/`m_phaseSpeed` track the last uploaded camera state; 0 before first hole.
