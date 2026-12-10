@@ -1,14 +1,13 @@
 #version 300 es
 precision highp float;
-// The far sky seen from any place near the hole. Each pixel looks along an image angle from the
-// hole direction; the bend table gives the angle at which that light left the sky.
+// Fallback full-screen lensed sky shader when the hole sits far off-axis (> 70 degrees from view forward).
 uniform samplerCube uSky;
-uniform highp sampler2D uBend;       // source angle by image angle, log-spaced from the shadow edge
-uniform mat3 uCamera;                // columns: right, up, forward (sky coordinates)
-uniform vec2 uTan;                   // tangent of half the field of view (x, y)
-uniform vec3 uHole;                  // unit direction to the hole
-uniform vec4 uLens;                  // shadow angle, ln(first offset), 1 / ln(last / first offset), 1 if a hole bends the sky
-uniform vec2 uGain;                  // display gain of the sky texture, fade
+uniform highp sampler2D uBend;
+uniform mat3 uCamera;
+uniform vec2 uTan;
+uniform vec3 uHole;
+uniform vec4 uLens;
+uniform vec2 uGain;
 in vec2 vNdc;
 out vec4 fragment;
 // STARLIGHT_COMMON
@@ -24,7 +23,6 @@ void main()
     vec3 across = d - c * uHole;
     float s = length(across);
     float image = atan(s, c);
-    // Safe interior shadow skip (> 10 px inside shadow so 2x2 quad derivatives stay valid on the boundary).
     if (image <= uLens.x - 0.01)
     {
       fragment = vec4(0.0, 0.0, 0.0, 1.0);
@@ -35,7 +33,6 @@ void main()
     else
     {
       float at = clamp((log(image - uLens.x) - uLens.y) * uLens.z, 0.0, 1.0);
-      // The table is a 32-bit float texture; the boxes do not filter that format, so the shader blends two entries.
       int last = textureSize(uBend, 0).x - 1;
       float place = at * float(last);
       int index = min(int(place), last - 1);
@@ -44,11 +41,10 @@ void main()
       gain = arriving(c, s).y;
     }
   }
-  vec3 shown = clamp(texture(uSky, source).rgb * uGain.x, 0.0, 0.98);
-  vec3 linear = linearFromSrgb(shown);
+  vec3 shown = clamp(texture(uSky, source).rgb * uGain.x, 0.0, 0.34);
   float g2 = gain * gain;
   float boost = min(g2 * g2, 60.0);
-  vec3 scene = -log(1.0 - linear);
+  vec3 scene = skyLight(shown);
   if (abs(gain - 1.0) > 0.005) scene = shifted(scene, gain);
   fragment = vec4(scene * (boost * seen * uGain.y), 1.0);
 }

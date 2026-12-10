@@ -1,7 +1,7 @@
 // The camera near the hole: radius, speed of free fall past a hovering observer, radial speed of the
 // camera against free fall (outward positive; equal to the second value for a hovering camera), and the
 // Lorentz factor of that speed. Free fall from rest at infinity is a frame that stays regular at the horizon.
-uniform vec4 uFrame;
+uniform highp vec4 uFrame;
 // Light that arrives from a look direction with cosine `c` and sine `s` against the hole direction:
 // impact parameter (x), energy gain of the camera against a far observer (y). x is negative where no
 // light from outside arrives.

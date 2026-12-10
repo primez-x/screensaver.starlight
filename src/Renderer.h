@@ -44,12 +44,17 @@ private:
   void Quad();
   bool m_ready = false;
   std::string m_error;
-  unsigned m_sky = 0, m_skyPlain = 0, m_field = 0, m_fieldPlain = 0, m_points = 0, m_disk = 0, m_beam = 0, m_globe = 0, m_nebula = 0, m_dust = 0, m_copy = 0, m_sun = 0, m_blur = 0, m_glowSum = 0, m_tone = 0, m_pack = 0;
+  unsigned m_sky = 0, m_skyMesh = 0, m_skyPlain = 0, m_field = 0, m_fieldPlain = 0, m_points = 0, m_disk = 0, m_beam = 0, m_globe = 0, m_nebula = 0, m_dust = 0, m_copy = 0, m_down4 = 0, m_sun = 0, m_blur = 0, m_glowSum = 0, m_tone = 0, m_pack = 0;
   unsigned m_glyph = 0, m_galaxy = 0;
   std::map<std::pair<unsigned, std::string>, int> m_uniforms;
   int m_screen = 0;
   Target m_scene, m_cloud[2], m_glow[4][2], m_down8, m_meter, m_packed;  // m_cloud: a cloud marches at half the size of the scene
-  unsigned m_quadBuffer = 0, m_starBuffer = 0, m_bodyBuffer = 0, m_textBuffer = 0, m_farBuffer = 0, m_reads[2] = {};
+  unsigned m_quadBuffer = 0, m_skyMeshVbo = 0, m_skyMeshIbo = 0, m_starBuffer = 0, m_bodyBuffer = 0, m_textBuffer = 0, m_farBuffer = 0, m_reads[2] = {};
+  int m_skyMeshIndices = 0;
+  std::string m_clockKey;
+  int m_clockCounts[3] = {};
+  int m_clockStarts[3] = {};
+  std::vector<float> m_bucketPeak;             // max peak10 per star bucket for CPU brightness and secondary cone culling
   unsigned m_cube = 0, m_noise = 0, m_atlas = 0, m_bend = 0, m_images = 0, m_geo = 0, m_phase = 0, m_planetMap = 0, m_ringMap = 0, m_moonMap = 0;
   unsigned m_clouds = 0, m_column = 0, m_nebulaSkip = 0, m_clusterSkip = 0;  // 3D volumes and 64^3 empty-space skip maps
   unsigned m_map = 0;                        // top view of the galaxy
@@ -58,7 +63,9 @@ private:
   CameraState m_camera{};
   double m_tableRadius = 0, m_tableSpeed = 0, m_phaseRadius = 0, m_phaseSpeed = 0;
   float m_shadow = 0, m_first = 0, m_widest = 0, m_phaseFirst = 1e-7;
-  float m_maxPrimaryShift = 0, m_maxSecondaryAngle = 0, m_maxSecondarySource = 3.14159265f;
+  float m_widestK[3] = {3.14159265f, 3.14159265f, 3.14159265f};
+  float m_maxPrimaryShift = 0, m_maxSecondaryAngle = 0;
+  std::vector<float> m_secGain;                // secondary image gain by source angle bin for per-bucket CPU culling
   float m_exposure = 1, m_mean = 0;
   unsigned m_frames = 0;           // frames drawn; the light meter value of a frame arrives two frames later
 };

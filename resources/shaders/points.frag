@@ -1,5 +1,5 @@
 #version 300 es
-precision highp float;
+precision mediump float;
 in vec3 vLight;
 in float vRadius;
 in float vInvCore;

@@ -1,7 +1,7 @@
 #version 300 es
 precision highp float;
 // Scene light to the screen: combined glow of bright light, exposure curve, display curve and dither.
-// The same shader is the light meter of the camera: the display light of the frame before the display curve.
+// Exposure math and OLED cutoff stay FP32; display curve runs in 3-SFU sqrt polynomial.
 uniform sampler2D uScene, uGlow;
 uniform vec3 uTone;                    // exposure, unused, 1 for the light meter
 in vec2 vUv;

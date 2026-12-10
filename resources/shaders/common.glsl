@@ -1,11 +1,9 @@
-// Linear light to the sRGB display curve (sqrt basis, max error 0.05 of 255 levels across [0, 1], zero pow()).
+// Linear light to the sRGB display curve (single sqrt + degree-5 polynomial, max error 0.41 of 255 levels, zero pow()).
 vec3 display(vec3 x)
 {
   vec3 c = clamp(x, 0.0, 1.0);
-  vec3 s1 = sqrt(c);
-  vec3 s2 = sqrt(s1);
-  vec3 s3 = sqrt(s2);
-  vec3 hi = 0.00656 + 0.632576 * s1 + 0.739768 * s2 - 0.362368 * s3 - 0.016554 * c;
+  vec3 s = sqrt(c);
+  vec3 hi = -0.036237 + s * (1.455641 + s * (-1.08367 + s * (1.334683 + s * (-0.945157 + 0.274896 * s))));
   return mix(12.92 * c, hi, step(vec3(0.0031308), c));
 }
 // sRGB display value to linear light (sqrt basis for t^2.4, max relative error 0.12% across [0.04045, 1], zero pow()).
@@ -15,6 +13,11 @@ vec3 linearFromSrgb(vec3 c)
   vec3 s = sqrt(t);
   vec3 hi = (t * t) * (0.057288 + 1.169574 * s - 0.315658 * t + 0.088976 * (s * t));
   return mix(c * (1.0 / 12.92), hi, step(vec3(0.04045), c));
+}
+// Direct sRGB sky texel (<= 0.34) to scene linear light -log(1 - linearFromSrgb(x)), max error 0.05 of 255 levels.
+vec3 skyLight(vec3 x)
+{
+  return x * (0.062185 + x * (0.236321 + x * (1.709825 - 1.231002 * x)));
 }
 // Ordered noise against banding; light below half a step stays exactly black for OLED panels.
 vec3 finish(vec3 c)

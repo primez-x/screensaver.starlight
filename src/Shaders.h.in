@@ -3,6 +3,8 @@
 namespace starlight::shader
 {
 inline constexpr char ScreenVert[] = R"GLSL(@screen_vert@)GLSL";
+inline constexpr char LensSkyMeshVert[] = R"GLSL(@lens_sky_mesh_vert@)GLSL";
+inline constexpr char LensSkyMeshFrag[] = R"GLSL(@lens_sky_mesh_frag@)GLSL";
 inline constexpr char LensSkyFrag[] = R"GLSL(@lens_sky_frag@)GLSL";
 inline constexpr char SkyPlainFrag[] = R"GLSL(@sky_plain_frag@)GLSL";
 inline constexpr char FieldVert[] = R"GLSL(@field_vert@)GLSL";
@@ -16,6 +18,7 @@ inline constexpr char NebulaFrag[] = R"GLSL(@nebula_baked_frag@)GLSL";
 inline constexpr char DustFrag[] = R"GLSL(@dust_frag@)GLSL";
 inline constexpr char GalaxyFrag[] = R"GLSL(@galaxy_frag@)GLSL";
 inline constexpr char CopyFrag[] = R"GLSL(@copy_frag@)GLSL";
+inline constexpr char Downsample4Frag[] = R"GLSL(@downsample4_frag@)GLSL";
 inline constexpr char SunFrag[] = R"GLSL(@sun_frag@)GLSL";
 inline constexpr char BlurFrag[] = R"GLSL(@blur_frag@)GLSL";
 inline constexpr char GlowSumFrag[] = R"GLSL(@glow_sum_frag@)GLSL";

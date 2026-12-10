@@ -1,9 +1,9 @@
 #version 300 es
-precision highp float;
+precision mediump float;
 uniform sampler2D uAtlas;              // r: crisp glyph coverage, g: soft dark halo
 uniform sampler2D uScene;              // blurred scene light (Glow[1] at 15.75 px sigma)
 uniform vec4 uColour;                  // rgb, base alpha * clockFade
-uniform vec3 uAdapt;                   // exposure (0 on black seam), clockFade, lift ceiling
+uniform highp vec3 uAdapt;             // exposure (0 on black seam), clockFade, lift ceiling
 in vec2 vUv;
 in vec2 vScreen;
 out vec4 fragment;
@@ -13,8 +13,8 @@ void main()
   float bright = 0.0;
   if (uAdapt.x > 0.0)
   {
-    vec3 sceneLight = texture(uScene, vScreen).rgb;
-    vec3 shown = 1.0 - exp(-uAdapt.x * sceneLight);
+    highp vec3 sceneLight = texture(uScene, vScreen).rgb;
+    highp vec3 shown = 1.0 - exp(-uAdapt.x * sceneLight);
     float bg = max(shown.r, max(shown.g, shown.b));
     bright = smoothstep(0.05, 0.38, bg);
   }

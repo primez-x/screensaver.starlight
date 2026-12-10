@@ -18,10 +18,13 @@ in vec2 vNdc;
 out vec4 fragment;
 const float INV_SIGMA_Z = 10.1015254;          // 1 / sqrt(0.0098)
 const float HALF_SQRT_PI_SIGMA = 0.08773207;   // sqrt(0.0098 * pi) / 2
-// Fast degree-4 sRGB-to-linear polynomial (max error 7e-4, zero pow() calls, preserves display-space mipmaps).
+// sRGB-to-linear with exact linear toe below 0.04045 (zero pow(), preserves faint outer disk and display-space mipmaps).
 vec3 srgbToLinear(vec3 s)
 {
-  return s * (0.0377253 + s * (0.5379040 + s * (0.5456128 - 0.1212421 * s)));
+  vec3 t = max((s + 0.055) * (1.0 / 1.055), vec3(0.0));
+  vec3 sq = sqrt(t);
+  vec3 hi = (t * t) * (0.057288 + 1.169574 * sq - 0.315658 * t + 0.088976 * (sq * t));
+  return mix(s * (1.0 / 12.92), hi, step(vec3(0.04045), s));
 }
 // Abramowitz-Stegun 7.1.26 error function (max error 1.5e-7).
 float fastErf(float x)

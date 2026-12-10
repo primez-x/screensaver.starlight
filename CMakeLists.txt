@@ -25,8 +25,8 @@ if(STARLIGHT_BUILD_ADDON OR STARLIGHT_BUILD_FRAMES)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${shader_dir}/${part}.glsl")
     file(READ "${shader_dir}/${part}.glsl" ${part}_glsl)
   endforeach()
-  foreach(file screen.vert lens_sky.frag sky_plain.frag field.vert field_plain.vert points.vert points.frag lens_disk.frag beam.frag planet.frag nebula_baked.frag
-               dust.frag galaxy.frag copy.frag sun.frag blur.frag glow_sum.frag tone.frag pack.frag glyph.vert glyph.frag)
+  foreach(file screen.vert lens_sky_mesh.vert lens_sky_mesh.frag lens_sky.frag sky_plain.frag field.vert field_plain.vert points.vert points.frag lens_disk.frag beam.frag planet.frag nebula_baked.frag
+               dust.frag galaxy.frag copy.frag downsample4.frag sun.frag blur.frag glow_sum.frag tone.frag pack.frag glyph.vert glyph.frag)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${shader_dir}/${file}")
     string(REPLACE "." "_" name ${file})
     file(READ "${shader_dir}/${file}" ${name})

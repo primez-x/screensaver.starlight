@@ -16,7 +16,7 @@ namespace
 {
 constexpr int SceneLines = 1080;                 // the scene target has at most this many lines
 constexpr int BendCount = 1024, ImageCount = 2048, PhaseHalf = 512;
-constexpr int MeterSize = 128;                   // power of two: smallest mipmap level holds the exact mean
+constexpr int MeterSize = 64;                    // power of two: smallest mipmap level holds the exact mean
 constexpr float DiskScale = 1.102f;              // disk light scale: the far view equals the disk maps of version 2.0.0
 // Largest light of one star before the hole bends that light. A star that the route passes must not flash; the members
 // of the star cluster are the sight of a stop and stand close to the camera there.
@@ -47,7 +47,8 @@ constexpr float GiantReach = 10;                 // radii from the centre beyond
 constexpr float Pi = 3.14159265f;
 // Glow of bright light: four blurred copies of the scene. Target size divisor, blur sigma in 1080p pixels, weight.
 struct GlowLevel { int scale; float sigma, weight; };
-constexpr GlowLevel Glow[4] = {{2, 3.7f, 0.10f}, {4, 15.75f, 0.05f}, {16, 52.5f, 0.03f}, {32, 147.0f, 0.012f}};
+constexpr GlowLevel Glow[4] = {{4, 3.7f, 0.10f}, {4, 15.75f, 0.05f}, {16, 52.5f, 0.03f}, {32, 147.0f, 0.012f}};
+constexpr int SkyMeshCols = 192, SkyMeshRows = 64;
 
 void Bind(int location, int unit, GLenum target, unsigned texture)
 {
@@ -279,13 +280,28 @@ void Renderer::Blur(float stepX, float stepY, float sigma, float level)
 void Renderer::DrawClock(const Frame& frame, const Settings& settings, const ClockText& clock, bool blackSeam)
 {
   if (clock.hours.empty()) return;
-  std::vector<float> digits, colon, date;
-  const float left = frame.clockX, top = frame.clockY;
-  Text(digits, clock.hours, 0, left + 132, top, 120, 0, 1);
-  Text(digits, clock.minutes, 0, left + 160, top, 120, 0, -1);
-  Text(colon, ":", 0, left + 146, top, 120, 0, 0);
-  if (clock.month >= 1 && clock.month <= 12) Text(date, baked::Months[clock.month - 1], 1, left + 138, top + 116, 40, 7.48f, 1);
-  Text(date, clock.day, 1, left + 154, top + 116, 40, 7.48f, -1);
+  const std::string key = clock.hours + ":" + clock.minutes + "/" + std::to_string(clock.month) + "/" + clock.day;
+  if (key != m_clockKey)
+  {
+    std::vector<float> digits, colon, date;
+    Text(digits, clock.hours, 0, 132, 0, 120, 0, 1);
+    Text(digits, clock.minutes, 0, 160, 0, 120, 0, -1);
+    Text(colon, ":", 0, 146, 0, 120, 0, 0);
+    if (clock.month >= 1 && clock.month <= 12) Text(date, baked::Months[clock.month - 1], 1, 138, 116, 40, 7.48f, 1);
+    Text(date, clock.day, 1, 154, 116, 40, 7.48f, -1);
+    std::vector<float> merged;
+    merged.reserve(digits.size() + colon.size() + date.size());
+    const std::vector<float>* parts[3] = {&digits, &colon, &date};
+    for (int i = 0; i < 3; ++i)
+    {
+      m_clockStarts[i] = static_cast<int>(merged.size() / 4);
+      m_clockCounts[i] = static_cast<int>(parts[i]->size() / 4);
+      merged.insert(merged.end(), parts[i]->begin(), parts[i]->end());
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, m_textBuffer);
+    glBufferData(GL_ARRAY_BUFFER, merged.size() * sizeof(float), merged.data(), GL_STATIC_DRAW);
+    m_clockKey = key;
+  }
   // Premultiplied adaptive dark halo behind glyphs (invisible on black space) + subtle theme_accent tint on date/colon.
   float acc[3];
   for (int i = 0; i < 3; ++i) acc[i] = std::pow(std::clamp(settings.accent[i], 0.0f, 1.0f), 1.0f / 2.2f);
@@ -300,18 +316,19 @@ void Renderer::DrawClock(const Frame& frame, const Settings& settings, const Clo
   }
   glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
   glUseProgram(m_glyph);
+  glUniform2f(At(m_glyph, "uOffset"), frame.clockX, frame.clockY);
   Bind(At(m_glyph, "uAtlas"), 0, GL_TEXTURE_2D, m_atlas);
   Bind(At(m_glyph, "uScene"), 1, GL_TEXTURE_2D, m_glow[1][1].texture);
   glBindBuffer(GL_ARRAY_BUFFER, m_textBuffer);
   glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, nullptr);
-  struct Run { const std::vector<float>* quads; float alpha, ceiling; const float* rgb; };
-  const Run runs[] = {{&digits, 0.34f, 0.86f, digitRgb}, {&colon, 0.24f, 0.65f, dateRgb}, {&date, 0.28f, 0.78f, dateRgb}};
-  for (const Run& run : runs)
+  struct Run { float alpha, ceiling; const float* rgb; };
+  const Run runs[3] = {{0.34f, 0.86f, digitRgb}, {0.24f, 0.65f, dateRgb}, {0.28f, 0.78f, dateRgb}};
+  for (int i = 0; i < 3; ++i)
   {
-    glBufferData(GL_ARRAY_BUFFER, run.quads->size() * sizeof(float), run.quads->data(), GL_STREAM_DRAW);
-    glUniform4f(At(m_glyph, "uColour"), run.rgb[0], run.rgb[1], run.rgb[2], run.alpha * frame.clockFade);
-    glUniform3f(At(m_glyph, "uAdapt"), blackSeam ? 0.0f : m_exposure, frame.clockFade, run.ceiling);
-    glDrawArrays(GL_TRIANGLES, 0, static_cast<int>(run.quads->size() / 4));
+    if (m_clockCounts[i] <= 0) continue;
+    glUniform4f(At(m_glyph, "uColour"), runs[i].rgb[0], runs[i].rgb[1], runs[i].rgb[2], runs[i].alpha * frame.clockFade);
+    glUniform3f(At(m_glyph, "uAdapt"), blackSeam ? 0.0f : m_exposure, frame.clockFade, runs[i].ceiling);
+    glDrawArrays(GL_TRIANGLES, m_clockStarts[i], m_clockCounts[i]);
   }
 }
 
@@ -348,6 +365,7 @@ bool Renderer::Init(const std::string& dataFolder)
       || !Load(dataFolder + "galaxies.bin", farHeader, far, static_cast<size_t>(baked::FarGalaxies) * sizeof(Point)))
     return false;
   m_sky = Program(shader::ScreenVert, shader::LensSkyFrag);
+  m_skyMesh = Program(shader::LensSkyMeshVert, shader::LensSkyMeshFrag);
   m_skyPlain = Program(shader::ScreenVert, shader::SkyPlainFrag);
   m_field = Program(shader::FieldVert, shader::PointsFrag);
   m_fieldPlain = Program(shader::FieldPlainVert, shader::PointsFrag);
@@ -359,6 +377,7 @@ bool Renderer::Init(const std::string& dataFolder)
   m_dust = Program(shader::ScreenVert, shader::DustFrag);
   m_galaxy = Program(shader::ScreenVert, shader::GalaxyFrag);
   m_copy = Program(shader::ScreenVert, shader::CopyFrag);
+  m_down4 = Program(shader::ScreenVert, shader::Downsample4Frag);
   m_sun = Program(shader::ScreenVert, shader::SunFrag);
   m_blur = Program(shader::ScreenVert, shader::BlurFrag);
   m_glowSum = Program(shader::ScreenVert, shader::GlowSumFrag);
@@ -366,12 +385,58 @@ bool Renderer::Init(const std::string& dataFolder)
   m_pack = Program(shader::ScreenVert, shader::PackFrag);
   m_glyph = Program(shader::GlyphVert, shader::GlyphFrag);
   const float quad[] = {-1, -1, 1, -1, -1, 1, 1, 1};
-  unsigned buffers[7];
-  glGenBuffers(7, buffers);
+  unsigned buffers[9];
+  glGenBuffers(9, buffers);
   m_quadBuffer = buffers[0], m_starBuffer = buffers[1], m_bodyBuffer = buffers[2], m_textBuffer = buffers[3];
   m_reads[0] = buffers[4], m_reads[1] = buffers[5], m_farBuffer = buffers[6];
+  m_skyMeshVbo = buffers[7], m_skyMeshIbo = buffers[8];
   glBindBuffer(GL_ARRAY_BUFFER, m_quadBuffer);
   glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
+  {
+    std::vector<float> verts;
+    verts.reserve(static_cast<size_t>(SkyMeshCols + 1) * (SkyMeshRows + 1) * 2);
+    for (int r = 0; r <= SkyMeshRows; ++r)
+    {
+      const float v = static_cast<float>(r) / SkyMeshRows;
+      for (int c = 0; c <= SkyMeshCols; ++c)
+      {
+        verts.push_back(static_cast<float>(c) / SkyMeshCols);
+        verts.push_back(v);
+      }
+    }
+    std::vector<unsigned short> idx;
+    idx.reserve(static_cast<size_t>(SkyMeshCols) * SkyMeshRows * 6);
+    const int stride = SkyMeshCols + 1;
+    for (int r = 0; r < SkyMeshRows; ++r)
+      for (int c = 0; c < SkyMeshCols; ++c)
+      {
+        const unsigned short a = static_cast<unsigned short>(r * stride + c);
+        const unsigned short b = static_cast<unsigned short>(a + 1);
+        const unsigned short d = static_cast<unsigned short>(a + stride);
+        const unsigned short e = static_cast<unsigned short>(d + 1);
+        idx.insert(idx.end(), {a, b, d, b, e, d});
+      }
+    m_skyMeshIndices = static_cast<int>(idx.size());
+    glBindBuffer(GL_ARRAY_BUFFER, m_skyMeshVbo);
+    glBufferData(GL_ARRAY_BUFFER, verts.size() * sizeof(float), verts.data(), GL_STATIC_DRAW);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_skyMeshIbo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, idx.size() * sizeof(unsigned short), idx.data(), GL_STATIC_DRAW);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+  }
+  // Scan max luminosity at 10 pc per spatial bucket once at startup for CPU brightness and secondary cone culling.
+  m_bucketPeak.assign(baked::BucketCount, 0.0f);
+  for (int i = 0; i < baked::BucketCount; ++i)
+  {
+    const baked::StarBucket& b = baked::StarBuckets[i];
+    float peakMax = 0.0f;
+    for (int k = 0; k < b.count; ++k)
+    {
+      float peak10 = 0.0f;
+      std::memcpy(&peak10, stars.data() + static_cast<size_t>(b.start + k) * baked::StarStride + 3 * sizeof(float), sizeof(float));
+      if (peak10 > peakMax) peakMax = peak10;
+    }
+    m_bucketPeak[i] = peakMax;
+  }
   // The star file holds the vertex layout of the star shader: place, light at 10 parsecs, colour. Brightest star first.
   glBindBuffer(GL_ARRAY_BUFFER, m_starBuffer);
   glBufferData(GL_ARRAY_BUFFER, stars.size(), stars.data(), GL_STATIC_DRAW);
@@ -426,6 +491,7 @@ bool Renderer::Init(const std::string& dataFolder)
   m_geo = Texture2D(GL_R16F, baked::GeoWidth, baked::GeoHeight, GL_RED, GL_HALF_FLOAT, geo.data(), false, false);
   m_phase = Texture2D(GL_RGBA32F, 2 * PhaseHalf, 1, GL_RGBA, GL_FLOAT, nullptr, false, false);
   m_packed.texture = Texture2D(GL_RGBA8, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, nullptr, false, false);
+  m_packed.width = 1, m_packed.height = 1;
   glGenFramebuffers(1, &m_packed.buffer);
   glBindFramebuffer(GL_FRAMEBUFFER, m_packed.buffer);
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_packed.texture, 0);
@@ -443,12 +509,15 @@ bool Renderer::Init(const std::string& dataFolder)
 
 void Renderer::Release()
 {
-  const unsigned buffers[] = {m_quadBuffer, m_starBuffer, m_bodyBuffer, m_textBuffer, m_farBuffer, m_reads[0], m_reads[1]};
+  const unsigned buffers[] = {m_quadBuffer, m_skyMeshVbo, m_skyMeshIbo, m_starBuffer, m_bodyBuffer, m_textBuffer, m_farBuffer, m_reads[0], m_reads[1]};
   const unsigned textures[] = {m_cube, m_noise, m_atlas, m_bend, m_images, m_geo, m_phase, m_planetMap, m_ringMap, m_moonMap,
                                m_clouds, m_column, m_nebulaSkip, m_clusterSkip, m_map};
-  glDeleteBuffers(7, buffers);
+  glDeleteBuffers(9, buffers);
   glDeleteTextures(15, textures);
   m_uniforms.clear();
+  m_clockKey.clear();
+  m_bucketPeak.clear();
+  m_secGain.clear();
   const auto drop = [](Target& target)
   {
     if (target.buffer) glDeleteFramebuffers(1, &target.buffer);
@@ -458,12 +527,13 @@ void Renderer::Release()
   drop(m_scene), drop(m_cloud[0]), drop(m_cloud[1]), drop(m_down8), drop(m_meter), drop(m_packed);
   for (auto& level : m_glow)
     for (Target& target : level) drop(target);
-  for (unsigned* program : {&m_sky, &m_skyPlain, &m_field, &m_fieldPlain, &m_points, &m_disk, &m_beam, &m_globe, &m_nebula, &m_dust, &m_copy, &m_sun, &m_blur, &m_glowSum, &m_tone, &m_pack, &m_glyph, &m_galaxy})
+  for (unsigned* program : {&m_sky, &m_skyMesh, &m_skyPlain, &m_field, &m_fieldPlain, &m_points, &m_disk, &m_beam, &m_globe, &m_nebula, &m_dust, &m_copy, &m_down4, &m_sun, &m_blur, &m_glowSum, &m_tone, &m_pack, &m_glyph, &m_galaxy})
   {
     if (*program) glDeleteProgram(*program);
     *program = 0;
   }
-  m_quadBuffer = m_starBuffer = m_bodyBuffer = m_textBuffer = m_farBuffer = m_reads[0] = m_reads[1] = 0;
+  m_quadBuffer = m_skyMeshVbo = m_skyMeshIbo = m_starBuffer = m_bodyBuffer = m_textBuffer = m_farBuffer = m_reads[0] = m_reads[1] = 0;
+  m_skyMeshIndices = 0;
   m_cube = m_noise = m_atlas = m_bend = m_images = m_geo = m_phase = m_planetMap = m_ringMap = m_moonMap = 0;
   m_clouds = m_column = m_nebulaSkip = m_clusterSkip = m_map = 0;
   m_tableRadius = m_tableSpeed = m_phaseRadius = m_phaseSpeed = 0;
@@ -488,17 +558,19 @@ void Renderer::Lens(const HoleView& hole)
     glBindTexture(GL_TEXTURE_2D, m_images);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ImageCount, 2, GL_RGBA, GL_FLOAT, images.data());
     m_shadow = static_cast<float>(bend.shadow), m_first = static_cast<float>(bend.first);
-    float maxShift = 0.0f, maxSec = 0.0f, maxSecSrc = 0.0f;
+    float maxShift = 0.0f, maxSec = 0.0f;
+    m_secGain.resize(ImageCount);
     for (int i = 0; i < ImageCount; ++i)
     {
       const float t = static_cast<float>(i) / (ImageCount - 1), source = Pi * t * t;
       maxShift = std::max(maxShift, std::fabs(images[i * 4] - source));
       maxSec = std::max(maxSec, images[i * 4 + 2]);
-      if (images[i * 4 + 3] * ClusterCap > 1.5e-4f) maxSecSrc = std::max(maxSecSrc, source);
+      m_secGain[i] = images[i * 4 + 3];
     }
+    // Suffix maximum so a bucket at minimum source angle bin `idx` gets an exact upper bound on secondary gain.
+    for (int i = ImageCount - 2; i >= 0; --i) m_secGain[i] = std::max(m_secGain[i], m_secGain[i + 1]);
     m_maxPrimaryShift = maxShift;
     m_maxSecondaryAngle = maxSec;
-    m_maxSecondarySource = maxSecSrc;
     m_tableRadius = hole.radius, m_tableSpeed = hole.speed;
   }
   if (needPhase)
@@ -507,6 +579,24 @@ void Renderer::Lens(const HoleView& hole)
     glBindTexture(GL_TEXTURE_2D, m_phase);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 2 * PhaseHalf, 1, GL_RGBA, GL_FLOAT, phase.data.data());
     m_widest = static_cast<float>(phase.widest), m_phaseFirst = static_cast<float>(phase.first);
+    // Conservative per-crossing upper look-angle bounds for k = 0, 1, 2 (skips k = 1, 2 on empty outer pixels).
+    m_widestK[0] = m_widest;
+    m_widestK[1] = m_shadow + 0.02f;
+    m_widestK[2] = m_shadow + 0.02f;
+    const double spanR = std::max(phase.widest - phase.shadow, 2.0 * phase.first);
+    const double ratio = spanR / phase.first;
+    for (int i = 0; i < PhaseHalf; ++i)
+    {
+      const float* row = phase.data.data() + (PhaseHalf + i) * 4;
+      if (row[2] < 0.0f) continue;
+      const double t = static_cast<double>(i) / (PhaseHalf - 1);
+      const float look = static_cast<float>(phase.shadow + phase.first * std::pow(ratio, t));
+      const float turn = row[0], offset = row[1];
+      if (turn > std::max(0.0f, offset + Pi)) m_widestK[1] = std::max(m_widestK[1], look + 0.02f);
+      if (turn > std::max(0.0f, offset + 2.0f * Pi)) m_widestK[2] = std::max(m_widestK[2], look + 0.02f);
+    }
+    m_widestK[1] = std::min(m_widestK[1], m_widest);
+    m_widestK[2] = std::min(m_widestK[2], m_widest);
     m_phaseRadius = hole.radius, m_phaseSpeed = hole.speed;
   }
 }
@@ -565,13 +655,9 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   }
   m_exposure = NextExposure(m_exposure, metered ? m_mean : frame.target, frame.target, frame.limit, seconds);
 
-  glBindFramebuffer(GL_FRAMEBUFFER, m_scene.buffer);
-  glViewport(0, 0, sceneWidth, sceneHeight);
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_SCISSOR_TEST);
   glDisable(GL_BLEND);
-  glClearColor(0, 0, 0, 1);
-  glClear(GL_COLOR_BUFFER_BIT);
   const float tanX = (ScreenWidth / 2) / baked::Focal, tanY = tanX * height / width;
   const float camera[9] = {frame.right.x, frame.right.y, frame.right.z, frame.up.x, frame.up.y, frame.up.z,
                            frame.forward.x, frame.forward.y, frame.forward.z};
@@ -666,7 +752,6 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     glViewport(x, y, width, height);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
-    glEnableVertexAttribArray(0);
     glEnable(GL_BLEND);
     DrawClock(frame, settings, clock, true);
     glDisableVertexAttribArray(0);
@@ -682,16 +767,179 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     return true;
   }
 
-  // 1. The far sky, bent round the hole (or plain cubemap when no hole is active). Skip when sky gain is zero.
+  // Pre-pass side targets BEFORE binding m_scene so tile-based GPUs (Mali-G52) never flush and reload m_scene mid-frame.
+  const NebulaView& nebula = frame.nebula;
+  const ClusterView& cluster = frame.cluster;
+  bool hasCloud = false;
+  int cloudSL = 0, cloudSB = 0, cloudSR = 0, cloudST = 0;
+  if (nebula.share > 0 || cluster.share > 0)
+  {
+    const Vec3 cloudCentre = nebula.share > 0
+      ? (nebula.x * nebula.eye.x + nebula.y * nebula.eye.y + nebula.z * nebula.eye.z) * -1.0f
+      : cluster.eye * -1.0f;
+    const float cloudReach = nebula.share > 0 ? baked::NebulaHalf : baked::ClusterHalf;
+    const int cw = m_cloud[0].width, ch = m_cloud[0].height;
+    int left, bottom, right, top;
+    if (projectBox(cloudCentre, cloudReach, cw, ch, left, bottom, right, top))
+    {
+      constexpr int ClearPad = 6, BlurPad = 3;
+      const int cl = std::max(0, left - ClearPad), cb = std::max(0, bottom - ClearPad);
+      const int cr = std::min(cw, right + ClearPad), ct = std::min(ch, top + ClearPad);
+      const int bl = std::max(0, left - BlurPad), bb = std::max(0, bottom - BlurPad);
+      const int br = std::min(cw, right + BlurPad), bt = std::min(ch, top + BlurPad);
+      glBindFramebuffer(GL_FRAMEBUFFER, m_cloud[0].buffer);
+      glViewport(0, 0, cw, ch);
+      glEnable(GL_SCISSOR_TEST);
+      glScissor(cl, cb, cr - cl, ct - cb);
+      glDisable(GL_BLEND);
+      glClearColor(0, 0, 0, 0);
+      glClear(GL_COLOR_BUFFER_BIT);
+      glScissor(left, bottom, right - left, top - bottom);
+      if (nebula.share > 0)
+      {
+        looking(m_nebula);
+        vec3(m_nebula, "uEye", nebula.eye);
+        const float turn[9] = {nebula.x.x, nebula.y.x, nebula.z.x, nebula.x.y, nebula.y.y, nebula.z.y, nebula.x.z, nebula.y.z, nebula.z.z};
+        glUniformMatrix3fv(At(m_nebula, "uTurn"), 1, GL_FALSE, turn);
+        glUniform4f(At(m_nebula, "uStar"), baked::NebulaStar[0], baked::NebulaStar[1], baked::NebulaStar[2], NebulaPower);
+        glUniform4f(At(m_nebula, "uLook"), NebulaGain * frame.fade * nebula.share, NebulaDust, baked::NebulaSeed, NebulaSteps);
+        glUniformMatrix3fv(At(m_nebula, "uPalette"), 1, GL_FALSE, NebulaPalette);
+        glUniform3fv(At(m_nebula, "uShine"), 1, NebulaShine);
+        glUniform2f(At(m_nebula, "uCube"), baked::NebulaHalf, baked::ColumnMax);
+        Bind(At(m_nebula, "uVolume"), 0, GL_TEXTURE_3D, m_clouds);
+        Bind(At(m_nebula, "uColumn"), 1, GL_TEXTURE_3D, m_column);
+        Bind(At(m_nebula, "uSkip"), 2, GL_TEXTURE_3D, m_nebulaSkip);
+      }
+      else
+      {
+        looking(m_dust);
+        vec3(m_dust, "uEye", cluster.eye);
+        glUniform4fv(At(m_dust, "uLamp"), cluster.lamps, reinterpret_cast<const float*>(cluster.lamp.data()));
+        glUniform1i(At(m_dust, "uLamps"), cluster.lamps);
+        glUniform4f(At(m_dust, "uLook"), DustGain * frame.fade * cluster.share, baked::ClusterFibres, baked::ClusterSeed, DustSteps);
+        glUniform3fv(At(m_dust, "uShine"), 1, DustShine);
+        Bind(At(m_dust, "uVolume"), 0, GL_TEXTURE_3D, m_clouds);
+        Bind(At(m_dust, "uSkip"), 1, GL_TEXTURE_3D, m_clusterSkip);
+      }
+      Quad();
+      glActiveTexture(GL_TEXTURE2);
+      glBindTexture(GL_TEXTURE_3D, 0);
+      glActiveTexture(GL_TEXTURE1);
+      glBindTexture(GL_TEXTURE_3D, 0);
+      glActiveTexture(GL_TEXTURE0);
+      glBindTexture(GL_TEXTURE_3D, 0);
+      glUseProgram(m_blur);
+      glBindFramebuffer(GL_FRAMEBUFFER, m_cloud[1].buffer);
+      glScissor(bl, cb, br - bl, ct - cb);
+      Bind(At(m_blur, "uSource"), 0, GL_TEXTURE_2D, m_cloud[0].texture);
+      Blur(1.0f / cw, 0, CloudBlur, 0);
+      glBindFramebuffer(GL_FRAMEBUFFER, m_cloud[0].buffer);
+      glScissor(bl, bb, br - bl, bt - bb);
+      glBindTexture(GL_TEXTURE_2D, m_cloud[1].texture);
+      Blur(0, 1.0f / ch, CloudBlur, 0);
+      glDisable(GL_SCISSOR_TEST);
+      cloudSL = std::max(0, bl * 2 - 2), cloudSB = std::max(0, bb * 2 - 2);
+      cloudSR = std::min(sceneWidth, br * 2 + 2), cloudST = std::min(sceneHeight, bt * 2 + 2);
+      hasCloud = true;
+    }
+  }
+
+  const StarView& star = frame.star;
+  const float stillSpin[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+  const float starDist = star.disc > 0 ? std::sqrt(Dot(star.centre, star.centre)) : 1.0f;
+  const auto setupSun = [&](int mode)
+  {
+    looking(m_sun);
+    vec3(m_sun, "uCentre", star.centre);
+    glUniformMatrix3fv(At(m_sun, "uSpin"), 1, GL_FALSE, stillSpin);
+    glUniform4f(At(m_sun, "uSurface"), GiantScale, GiantContrast, GiantLane, star.drift);
+    glUniform2fv(At(m_sun, "uLimb"), 1, GiantLimb);
+    glUniform3fv(At(m_sun, "uHot"), 1, GiantHot);
+    glUniform3fv(At(m_sun, "uCool"), 1, GiantCool);
+    glUniform4fv(At(m_sun, "uOuter"), 1, GiantOuter);
+    glUniform3fv(At(m_sun, "uOuterTint"), 1, GiantTint);
+    glUniform4f(At(m_sun, "uMarks"), 0, 0, GiantGain * frame.fade, starDist * 2 * tanX / sceneWidth);
+    glUniform1f(At(m_sun, "uShare"), star.disc);
+    glUniform1i(At(m_sun, "uMode"), mode);
+    Bind(At(m_sun, "uVolume"), 0, GL_TEXTURE_3D, m_clouds);
+  };
+  bool hasCorona = false;
+  int corSL = 0, corSB = 0, corSR = 0, corST = 0;
+  if (star.disc >= 0.99f)
+  {
+    const Target& corona = m_glow[1][0];
+    const int cw = corona.width, ch = corona.height;
+    int left, bottom, right, top;
+    if (projectBox(star.centre, GiantReach, cw, ch, left, bottom, right, top))
+    {
+      const int cl = std::max(0, left - 2), cb = std::max(0, bottom - 2);
+      const int cr = std::min(cw, right + 2), ct = std::min(ch, top + 2);
+      glBindFramebuffer(GL_FRAMEBUFFER, corona.buffer);
+      glViewport(0, 0, cw, ch);
+      glEnable(GL_SCISSOR_TEST);
+      glScissor(cl, cb, cr - cl, ct - cb);
+      glDisable(GL_BLEND);
+      glClearColor(0, 0, 0, 0);
+      glClear(GL_COLOR_BUFFER_BIT);
+      glScissor(left, bottom, right - left, top - bottom);
+      setupSun(1);
+      Quad();
+      glBindTexture(GL_TEXTURE_3D, 0);
+      glDisable(GL_SCISSOR_TEST);
+      corSL = std::max(0, left * 4 - 4), corSB = std::max(0, bottom * 4 - 4);
+      corSR = std::min(sceneWidth, right * 4 + 4), corST = std::min(sceneHeight, top * 4 + 4);
+      hasCorona = true;
+    }
+  }
+
+  // Bind m_scene once for all scene layers (Passes 1 through 9 stay resident in tile memory).
+  glBindFramebuffer(GL_FRAMEBUFFER, m_scene.buffer);
+  glViewport(0, 0, sceneWidth, sceneHeight);
+  glDisable(GL_SCISSOR_TEST);
+  glDisable(GL_BLEND);
+  glClearColor(0, 0, 0, 1);
+  glClear(GL_COLOR_BUFFER_BIT);
+
+  // 1. The far sky, bent round the hole (polar vertex mesh when hole is in view, plain cubemap when unlensed).
   if (frame.sky > 0)
   {
     if (lens)
     {
-      looking(m_sky);
-      glUniform4f(At(m_sky, "uLens"), m_shadow, std::log(m_first), 1 / (std::log(Pi - m_shadow) - std::log(m_first)), 1);
-      glUniform2f(At(m_sky, "uGain"), baked::SkyMax * frame.sky, frame.fade);
-      Bind(At(m_sky, "uSky"), 0, GL_TEXTURE_CUBE_MAP, m_cube);
-      Bind(At(m_sky, "uBend"), 1, GL_TEXTURE_2D, m_bend);
+      const float holeDot = std::clamp(Dot(toHole, frame.forward), -1.0f, 1.0f);
+      const float fovDiag = std::atan(std::sqrt(tanX * tanX + tanY * tanY));
+      if (holeDot > 0.72f && m_skyMeshIndices > 0)
+      {
+        const Vec3 ref = std::fabs(toHole.z) < 0.9f ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
+        const Vec3 hx = Unit(Cross(ref, toHole)), hy = Cross(toHole, hx);
+        const float maxLook = std::min(Pi - 0.04f, std::acos(holeDot) + fovDiag + 0.12f);
+        const float logFirst = std::log(m_first);
+        const float logMeshSpan = std::log(std::max(maxLook - m_shadow, 2.0f * m_first)) - logFirst;
+        glUseProgram(m_skyMesh);
+        glUniformMatrix3fv(At(m_skyMesh, "uView"), 1, GL_FALSE, view);
+        vec3(m_skyMesh, "uHole", toHole);
+        vec3(m_skyMesh, "uHoleX", hx);
+        vec3(m_skyMesh, "uHoleY", hy);
+        glUniform4f(At(m_skyMesh, "uFrame"), static_cast<float>(m_camera.radius), static_cast<float>(m_camera.beta),
+                    static_cast<float>(m_camera.w), static_cast<float>(m_camera.gamma));
+        glUniform4f(At(m_skyMesh, "uLens"), m_shadow, logFirst, 1.0f / (std::log(Pi - m_shadow) - logFirst), logMeshSpan);
+        glUniform2f(At(m_skyMesh, "uGain"), baked::SkyMax * frame.sky, frame.fade);
+        Bind(At(m_skyMesh, "uSky"), 0, GL_TEXTURE_CUBE_MAP, m_cube);
+        Bind(At(m_skyMesh, "uBend"), 1, GL_TEXTURE_2D, m_bend);
+        glBindBuffer(GL_ARRAY_BUFFER, m_skyMeshVbo);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_skyMeshIbo);
+        glDrawElements(GL_TRIANGLES, m_skyMeshIndices, GL_UNSIGNED_SHORT, nullptr);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+      }
+      else
+      {
+        looking(m_sky);
+        glUniform4f(At(m_sky, "uLens"), m_shadow, std::log(m_first), 1 / (std::log(Pi - m_shadow) - std::log(m_first)), 1);
+        glUniform2f(At(m_sky, "uGain"), baked::SkyMax * frame.sky, frame.fade);
+        Bind(At(m_sky, "uSky"), 0, GL_TEXTURE_CUBE_MAP, m_cube);
+        Bind(At(m_sky, "uBend"), 1, GL_TEXTURE_2D, m_bend);
+        Quad();
+      }
     }
     else
     {
@@ -700,8 +948,8 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
       glUniform2f(At(m_skyPlain, "uTan"), tanX, tanY);
       glUniform2f(At(m_skyPlain, "uGain"), baked::SkyMax * frame.sky, frame.fade);
       Bind(At(m_skyPlain, "uSky"), 0, GL_TEXTURE_CUBE_MAP, m_cube);
+      Quad();
     }
-    Quad();
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
   }
@@ -762,6 +1010,9 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
         if (z + pad <= 0) continue;
         const float x = std::fabs(Dot(p, frame.right)), y = std::fabs(Dot(p, frame.up));
         if (x * cosX - z * sinX > pad || y * cosY - z * sinY > pad) continue;
+        const float minDist = std::max(std::sqrt(Dot(p, p)) - b.radius, 0.5f);
+        const float cap = (i == 0) ? ClusterCap : StarCap;
+        if (std::min(m_bucketPeak[i] * 100.0f / (minDist * minDist), cap) * starGain <= 1.5e-4f) continue;
         glDrawArrays(GL_POINTS, b.start, drawCount);
       }
     }
@@ -774,9 +1025,6 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
       const float cosPX = std::cos(padX), sinPX = std::sin(padX), cosPY = std::cos(padY), sinPY = std::sin(padY);
       const float holeDot = std::clamp(Dot(toHole, frame.forward), -1.0f, 1.0f);
       const bool drawSecondary = std::acos(holeDot) <= fovDiag + m_maxSecondaryAngle + 0.04f;
-      const float secCone = m_maxSecondarySource + 0.04f;
-      const bool cullSecondary = secCone < 1.35f;
-      const float cosSec = std::cos(secCone), sinSec = std::sin(secCone);
       for (int second = 0; second <= (drawSecondary ? 1 : 0); ++second)
       {
         glUniform4f(At(m_field, "uPass"), static_cast<float>(second), starGain, m_shadow, 1.0f);
@@ -795,7 +1043,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
             glDrawArrays(GL_POINTS, b.start, drawCount);
           }
         }
-        else if (second == 1 && cullSecondary)
+        else if (second == 1 && !m_secGain.empty())
         {
           for (int i = 0; i < baked::BucketCount; ++i)
           {
@@ -803,15 +1051,19 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
             const int drawCount = settings.deep ? b.count : b.quietCount;
             if (drawCount <= 0) continue;
             const Vec3 p{b.cx - frame.eye.x, b.cy - frame.eye.y, b.cz - frame.eye.z};
-            const float along = Dot(p, toHole);
-            const float dist2 = Dot(p, p);
-            if (along < 0 && -along > b.radius) continue;
-            if (dist2 > b.radius * b.radius)
+            const float dist = std::sqrt(Dot(p, p));
+            const float minDist = std::max(dist - b.radius, 0.5f);
+            const float cap = (i == 0) ? ClusterCap : StarCap;
+            const float maxLight = std::min(m_bucketPeak[i] * 100.0f / (minDist * minDist), cap) * starGain;
+            float minAngle = 0.0f;
+            if (dist > b.radius)
             {
-              const float perp2 = std::max(dist2 - along * along, 0.0f);
-              const float perp = std::sqrt(perp2);
-              if (perp * cosSec - along * sinSec > b.radius) continue;
+              const float cAngle = std::acos(std::clamp(Dot(p, toHole) / dist, -1.0f, 1.0f));
+              const float angularR = std::asin(std::clamp(b.radius / dist, 0.0f, 1.0f));
+              minAngle = std::max(0.0f, cAngle - angularR - 0.02f);
             }
+            const int idx = std::clamp(static_cast<int>(std::sqrt(minAngle / Pi) * (ImageCount - 1)), 0, ImageCount - 1);
+            if (maxLight * m_secGain[idx] <= 1.5e-4f) continue;
             glDrawArrays(GL_POINTS, b.start, drawCount);
           }
         }
@@ -843,6 +1095,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
       const float logFirst = std::log(m_phaseFirst);
       const float spanR = std::max(m_widest - m_shadow, 2.0f * m_phaseFirst);
       glUniform4f(At(m_disk, "uRows"), m_shadow, m_widest, logFirst, 1.0f / (std::log(spanR) - logFirst));
+      glUniform3f(At(m_disk, "uWidestK"), m_widestK[0], m_widestK[1], m_widestK[2]);
       for (int k = 0; k < 2; ++k)
         glUniform4f(At(m_disk, k ? "uFlow1" : "uFlow0"), hole.flow[k].turns, hole.flow[k].offset, hole.flow[k].weight, hole.flow[k].contrast);
       std::array<float, 16> spots{};
@@ -896,141 +1149,33 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     glDisable(GL_SCISSOR_TEST);
   }
 
-  // 7. A cloud: the nebula, or the dust of the star cluster. The march runs at half the size of the scene inside the
-  // projected scissor box; a small blur joins the shifted steps of the pixels, and the result goes over the scene.
-  const NebulaView& nebula = frame.nebula;
-  const ClusterView& cluster = frame.cluster;
-  if (nebula.share > 0 || cluster.share > 0)
+  // 7. Composite the pre-marched cloud over the scene without leaving m_scene.
+  if (hasCloud)
   {
-    const Vec3 cloudCentre = nebula.share > 0
-      ? (nebula.x * nebula.eye.x + nebula.y * nebula.eye.y + nebula.z * nebula.eye.z) * -1.0f
-      : cluster.eye * -1.0f;
-    const float cloudReach = nebula.share > 0 ? baked::NebulaHalf : baked::ClusterHalf;
-    const int cw = m_cloud[0].width, ch = m_cloud[0].height;
-    int left, bottom, right, top;
-    if (projectBox(cloudCentre, cloudReach, cw, ch, left, bottom, right, top))
-    {
-      constexpr int ClearPad = 6, BlurPad = 3;
-      const int cl = std::max(0, left - ClearPad), cb = std::max(0, bottom - ClearPad);
-      const int cr = std::min(cw, right + ClearPad), ct = std::min(ch, top + ClearPad);
-      const int bl = std::max(0, left - BlurPad), bb = std::max(0, bottom - BlurPad);
-      const int br = std::min(cw, right + BlurPad), bt = std::min(ch, top + BlurPad);
-      glBindFramebuffer(GL_FRAMEBUFFER, m_cloud[0].buffer);
-      glViewport(0, 0, cw, ch);
-      glEnable(GL_SCISSOR_TEST);
-      glScissor(cl, cb, cr - cl, ct - cb);
-      glDisable(GL_BLEND);
-      glClearColor(0, 0, 0, 0);
-      glClear(GL_COLOR_BUFFER_BIT);
-      glScissor(left, bottom, right - left, top - bottom);
-      if (nebula.share > 0)
-      {
-        looking(m_nebula);
-        vec3(m_nebula, "uEye", nebula.eye);
-        // Column-major: nebula direction = (x, y, z) . sky direction
-        const float turn[9] = {nebula.x.x, nebula.y.x, nebula.z.x, nebula.x.y, nebula.y.y, nebula.z.y, nebula.x.z, nebula.y.z, nebula.z.z};
-        glUniformMatrix3fv(At(m_nebula, "uTurn"), 1, GL_FALSE, turn);
-        glUniform4f(At(m_nebula, "uStar"), baked::NebulaStar[0], baked::NebulaStar[1], baked::NebulaStar[2], NebulaPower);
-        glUniform4f(At(m_nebula, "uLook"), NebulaGain * frame.fade * nebula.share, NebulaDust, baked::NebulaSeed, NebulaSteps);
-        glUniformMatrix3fv(At(m_nebula, "uPalette"), 1, GL_FALSE, NebulaPalette);
-        glUniform3fv(At(m_nebula, "uShine"), 1, NebulaShine);
-        glUniform2f(At(m_nebula, "uCube"), baked::NebulaHalf, baked::ColumnMax);
-        Bind(At(m_nebula, "uVolume"), 0, GL_TEXTURE_3D, m_clouds);
-        Bind(At(m_nebula, "uColumn"), 1, GL_TEXTURE_3D, m_column);
-        Bind(At(m_nebula, "uSkip"), 2, GL_TEXTURE_3D, m_nebulaSkip);
-      }
-      else
-      {
-        looking(m_dust);
-        vec3(m_dust, "uEye", cluster.eye);
-        glUniform4fv(At(m_dust, "uLamp"), cluster.lamps, reinterpret_cast<const float*>(cluster.lamp.data()));
-        glUniform1i(At(m_dust, "uLamps"), cluster.lamps);
-        glUniform4f(At(m_dust, "uLook"), DustGain * frame.fade * cluster.share, baked::ClusterFibres, baked::ClusterSeed, DustSteps);
-        glUniform3fv(At(m_dust, "uShine"), 1, DustShine);
-        Bind(At(m_dust, "uVolume"), 0, GL_TEXTURE_3D, m_clouds);
-        Bind(At(m_dust, "uSkip"), 1, GL_TEXTURE_3D, m_clusterSkip);
-      }
-      Quad();
-      glActiveTexture(GL_TEXTURE2);
-      glBindTexture(GL_TEXTURE_3D, 0);
-      glActiveTexture(GL_TEXTURE1);
-      glBindTexture(GL_TEXTURE_3D, 0);
-      glActiveTexture(GL_TEXTURE0);
-      glBindTexture(GL_TEXTURE_3D, 0);
-      glUseProgram(m_blur);
-      glBindFramebuffer(GL_FRAMEBUFFER, m_cloud[1].buffer);
-      glScissor(bl, cb, br - bl, ct - cb);
-      Bind(At(m_blur, "uSource"), 0, GL_TEXTURE_2D, m_cloud[0].texture);
-      Blur(1.0f / cw, 0, CloudBlur, 0);
-      glBindFramebuffer(GL_FRAMEBUFFER, m_cloud[0].buffer);
-      glScissor(bl, bb, br - bl, bt - bb);
-      glBindTexture(GL_TEXTURE_2D, m_cloud[1].texture);
-      Blur(0, 1.0f / ch, CloudBlur, 0);
-      glBindFramebuffer(GL_FRAMEBUFFER, m_scene.buffer);
-      glViewport(0, 0, sceneWidth, sceneHeight);
-      const int sl = std::max(0, bl * 2 - 2), sb = std::max(0, bb * 2 - 2);
-      const int sr = std::min(sceneWidth, br * 2 + 2), st = std::min(sceneHeight, bt * 2 + 2);
-      glScissor(sl, sb, sr - sl, st - sb);
-      glEnable(GL_BLEND);
-      glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-      glUseProgram(m_copy);
-      Bind(At(m_copy, "uSource"), 0, GL_TEXTURE_2D, m_cloud[0].texture);
-      Quad();
-      glDisable(GL_SCISSOR_TEST);
-    }
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(cloudSL, cloudSB, cloudSR - cloudSL, cloudST - cloudSB);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glUseProgram(m_copy);
+    Bind(At(m_copy, "uSource"), 0, GL_TEXTURE_2D, m_cloud[0].texture);
+    Quad();
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glDisable(GL_SCISSOR_TEST);
   }
 
-  // 8. The close star: the disc and the gas round the disc. When fully visible, draw the soft corona at half resolution
-  // into m_cloud[0] and the crisp star disc into a tight 1080p scissor box around the limb.
-  const StarView& star = frame.star;
+  // 8. The close star: composite pre-rendered quarter-res corona and draw the crisp 1080p disc.
   if (star.disc > 0 && boxed(star.centre, GiantReach))
   {
-    const float still[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-    const float distance = std::sqrt(Dot(star.centre, star.centre));
-    const auto setupSun = [&](int mode)
-    {
-      looking(m_sun);
-      vec3(m_sun, "uCentre", star.centre);
-      glUniformMatrix3fv(At(m_sun, "uSpin"), 1, GL_FALSE, still);
-      glUniform4f(At(m_sun, "uSurface"), GiantScale, GiantContrast, GiantLane, star.drift);
-      glUniform2fv(At(m_sun, "uLimb"), 1, GiantLimb);
-      glUniform3fv(At(m_sun, "uHot"), 1, GiantHot);
-      glUniform3fv(At(m_sun, "uCool"), 1, GiantCool);
-      glUniform4fv(At(m_sun, "uOuter"), 1, GiantOuter);
-      glUniform3fv(At(m_sun, "uOuterTint"), 1, GiantTint);
-      glUniform4f(At(m_sun, "uMarks"), 0, 0, GiantGain * frame.fade, distance * 2 * tanX / sceneWidth);
-      glUniform1f(At(m_sun, "uShare"), star.disc);
-      glUniform1i(At(m_sun, "uMode"), mode);
-      Bind(At(m_sun, "uVolume"), 0, GL_TEXTURE_3D, m_clouds);
-    };
     if (star.disc >= 0.99f)
     {
-      const int cw = m_cloud[0].width, ch = m_cloud[0].height;
-      int left, bottom, right, top;
-      if (projectBox(star.centre, GiantReach, cw, ch, left, bottom, right, top))
+      if (hasCorona)
       {
-        const int cl = std::max(0, left - 2), cb = std::max(0, bottom - 2);
-        const int cr = std::min(cw, right + 2), ct = std::min(ch, top + 2);
-        glBindFramebuffer(GL_FRAMEBUFFER, m_cloud[0].buffer);
-        glViewport(0, 0, cw, ch);
         glEnable(GL_SCISSOR_TEST);
-        glScissor(cl, cb, cr - cl, ct - cb);
-        glDisable(GL_BLEND);
-        glClearColor(0, 0, 0, 0);
-        glClear(GL_COLOR_BUFFER_BIT);
-        glScissor(left, bottom, right - left, top - bottom);
-        setupSun(1);
-        Quad();
-        glBindTexture(GL_TEXTURE_3D, 0);
-        glBindFramebuffer(GL_FRAMEBUFFER, m_scene.buffer);
-        glViewport(0, 0, sceneWidth, sceneHeight);
-        const int sl = std::max(0, left * 2 - 2), sb = std::max(0, bottom * 2 - 2);
-        const int sr = std::min(sceneWidth, right * 2 + 2), st = std::min(sceneHeight, top * 2 + 2);
-        glScissor(sl, sb, sr - sl, st - sb);
+        glScissor(corSL, corSB, corSR - corSL, corST - corSB);
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE);
         glUseProgram(m_copy);
-        Bind(At(m_copy, "uSource"), 0, GL_TEXTURE_2D, m_cloud[0].texture);
+        Bind(At(m_copy, "uSource"), 0, GL_TEXTURE_2D, m_glow[1][0].texture);
         Quad();
         glBindTexture(GL_TEXTURE_2D, 0);
       }
@@ -1064,40 +1209,52 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     points(m_bodyBuffer, frame.pointCount, frame.fade);
   }
 
-  // 10. Glow: pure 2x2 box downsample chain (replaces glGenerateMipmap on m_scene), then independent separable blurs,
-  // then combined into m_glow[0][0] at half resolution so tone.frag reads only two textures at full resolution.
+  // 10. Glow: 4-tap 4x4 downsample directly from m_scene to 480x270 (no 960x540 intermediate pass!), then 2x2 chain
+  // down to 60x33, independent separable blurs at 480x270..60x33, and 480x270 glow combine into m_glow[0][0].
+  // Invalidate each scratch FBO before full-screen overwrite so tile-based GPUs skip loading stale tile contents.
+  const GLenum colorAttach = GL_COLOR_ATTACHMENT0;
+  const auto bindDiscard = [&](const Target& dst)
+  {
+    glBindFramebuffer(GL_FRAMEBUFFER, dst.buffer);
+    glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &colorAttach);
+    glViewport(0, 0, dst.width, dst.height);
+  };
   glDisable(GL_BLEND);
   glActiveTexture(GL_TEXTURE0);
+  glUseProgram(m_down4);
+  bindDiscard(m_glow[1][1]);
+  glUniform2f(At(m_down4, "uOffset"), 1.0f / sceneWidth, 1.0f / sceneHeight);
+  Bind(At(m_down4, "uSource"), 0, GL_TEXTURE_2D, m_scene.texture);
+  Quad();
   glUseProgram(m_copy);
   const auto downsample = [&](unsigned srcTex, const Target& dst)
   {
-    glBindFramebuffer(GL_FRAMEBUFFER, dst.buffer);
-    glViewport(0, 0, dst.width, dst.height);
+    bindDiscard(dst);
     Bind(At(m_copy, "uSource"), 0, GL_TEXTURE_2D, srcTex);
     Quad();
   };
-  downsample(m_scene.texture, m_glow[0][1]);
-  downsample(m_glow[0][1].texture, m_glow[1][1]);
   downsample(m_glow[1][1].texture, m_down8);
   downsample(m_down8.texture, m_glow[2][1]);
   downsample(m_glow[2][1].texture, m_glow[3][1]);
   glUseProgram(m_blur);
   glUniform1i(At(m_blur, "uSource"), 0);
+  // Level 0 reads unblurred 480x270 m_glow[1][1] before Level 1 blurs m_glow[1][1] in place.
+  // Subtract the 4x4 box downsample variance (sigma_box ~ 1.15 px) so total blur matches sigma = 3.7 px.
   for (int level = 0; level < 4; ++level)
   {
     const Target& across = m_glow[level][0];
     const Target& down = m_glow[level][1];
-    const float sigma = Glow[level].sigma * pixel / Glow[level].scale;
-    glBindFramebuffer(GL_FRAMEBUFFER, across.buffer);
-    glViewport(0, 0, across.width, across.height);
-    glBindTexture(GL_TEXTURE_2D, down.texture);
+    const unsigned srcTex = (level == 0) ? m_glow[1][1].texture : down.texture;
+    const float effSigma = (level == 0) ? std::sqrt(std::max(Glow[0].sigma * Glow[0].sigma - 1.15f * 1.15f, 0.1f)) : Glow[level].sigma;
+    const float sigma = effSigma * pixel / Glow[level].scale;
+    bindDiscard(across);
+    glBindTexture(GL_TEXTURE_2D, srcTex);
     Blur(1.0f / across.width, 0, sigma, 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, down.buffer);
+    bindDiscard(down);
     glBindTexture(GL_TEXTURE_2D, across.texture);
     Blur(0, 1.0f / down.height, sigma, 0);
   }
-  glBindFramebuffer(GL_FRAMEBUFFER, m_glow[0][0].buffer);
-  glViewport(0, 0, m_glow[0][0].width, m_glow[0][0].height);
+  bindDiscard(m_glow[0][0]);
   glUseProgram(m_glowSum);
   const char* const glowNames[4] = {"uGlow0", "uGlow1", "uGlow2", "uGlow3"};
   for (int level = 0; level < 4; ++level) Bind(At(m_glowSum, glowNames[level]), level, GL_TEXTURE_2D, m_glow[level][1].texture);
@@ -1109,15 +1266,13 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   glUseProgram(m_tone);
   Bind(At(m_tone, "uScene"), 0, GL_TEXTURE_2D, m_down8.texture);
   Bind(At(m_tone, "uGlow"), 1, GL_TEXTURE_2D, m_glow[0][0].texture);
-  glBindFramebuffer(GL_FRAMEBUFFER, m_meter.buffer);
-  glViewport(0, 0, MeterSize, MeterSize);
+  bindDiscard(m_meter);
   glUniform3f(At(m_tone, "uTone"), m_exposure, 0, 1);
   Quad();
   glUseProgram(m_pack);
   Bind(At(m_pack, "uSource"), 0, GL_TEXTURE_2D, m_meter.texture);
   glGenerateMipmap(GL_TEXTURE_2D);
-  glBindFramebuffer(GL_FRAMEBUFFER, m_packed.buffer);
-  glViewport(0, 0, 1, 1);
+  bindDiscard(m_packed);
   Quad();
   glBindBuffer(GL_PIXEL_PACK_BUFFER, m_reads[slot]);
   glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
