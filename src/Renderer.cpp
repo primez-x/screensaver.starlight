@@ -16,7 +16,7 @@ namespace
 {
 constexpr int SceneLines = 1080;                 // the scene target has at most this many lines
 constexpr int BendCount = 1024, ImageCount = 2048, OrbitSize = 1024;
-constexpr int MeterSize = 512;                   // a power of two: the smallest mipmap level then holds the exact mean
+constexpr int MeterSize = 256;                   // power of two: smallest mipmap level holds the exact mean
 constexpr float DiskScale = 1.102f;              // disk light scale: the far view equals the disk maps of version 2.0.0
 // Largest light of one star before the hole bends that light. A star that the route passes must not flash; the members
 // of the star cluster are the sight of a stop and stand close to the camera there.
@@ -263,24 +263,103 @@ unsigned Renderer::Texture2D(int internal, int width, int height, unsigned forma
 }
 
 // A 16-bit float colour target of the given size. `mips` adds the smaller levels. False: the GPU cannot draw into that format.
-bool Renderer::Float(Target& target, int width, int height, bool mips)
+bool Renderer::Float(Target& target, int width, int height, bool mips, bool singleChannel)
 {
   if (!target.texture)
   {
     glGenTextures(1, &target.texture);
     glGenFramebuffers(1, &target.buffer);
   }
-  glBindTexture(GL_TEXTURE_2D, target.texture);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, mips ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  if (mips) glGenerateMipmap(GL_TEXTURE_2D);
-  glBindFramebuffer(GL_FRAMEBUFFER, target.buffer);
-  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target.texture, 0);
+  const auto alloc = [&](int internal, unsigned format)
+  {
+    glBindTexture(GL_TEXTURE_2D, target.texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, internal, width, height, 0, format, GL_HALF_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, mips ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    if (mips) glGenerateMipmap(GL_TEXTURE_2D);
+    glBindFramebuffer(GL_FRAMEBUFFER, target.buffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target.texture, 0);
+    return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+  };
   target.width = width, target.height = height;
-  return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+  if (singleChannel && alloc(GL_R16F, GL_RED)) return true;
+  return alloc(GL_RGBA16F, GL_RGBA);
+}
+
+// Separable Gaussian pass using exact hardware-bilinear paired taps (matches the 33-tap kernel without shader exp()).
+void Renderer::Blur(float stepX, float stepY, float sigma, float level)
+{
+  const float inv2s2 = 0.5f / std::max(sigma * sigma, 1e-6f);
+  float w[17];
+  double total = 1.0;
+  w[0] = 1.0f;
+  for (int k = 1; k <= 16; ++k)
+  {
+    w[k] = std::exp(-static_cast<float>(k * k) * inv2s2);
+    total += 2.0 * w[k];
+  }
+  const float invTotal = static_cast<float>(1.0 / total);
+  float taps[16] = {};
+  int pairs = 0;
+  for (int p = 0; p < 8; ++p)
+  {
+    const float w1 = w[2 * p + 1] * invTotal, w2 = w[2 * p + 2] * invTotal;
+    const float sum = w1 + w2;
+    if (sum < 2e-4f) break;
+    taps[pairs * 2] = ((2 * p + 1) * w1 + (2 * p + 2) * w2) / sum;
+    taps[pairs * 2 + 1] = sum;
+    ++pairs;
+  }
+  // Renormalize remaining taps so total weight stays exact 1.0 when tiny tails are trimmed.
+  float kept = w[0] * invTotal;
+  for (int p = 0; p < pairs; ++p) kept += 2.0f * taps[p * 2 + 1];
+  const float renorm = 1.0f / kept;
+  for (int p = 0; p < pairs; ++p) taps[p * 2 + 1] *= renorm;
+  glUniform4f(At(m_blur, "uBlur"), stepX, stepY, w[0] * invTotal * renorm, level);
+  glUniform2fv(At(m_blur, "uTaps"), 8, taps);
+  glUniform1i(At(m_blur, "uPairs"), pairs);
+  Quad();
+}
+
+void Renderer::DrawClock(const Frame& frame, const Settings& settings, const ClockText& clock)
+{
+  if (clock.hours.empty()) return;
+  std::vector<float> digits, colon, date;
+  const float left = frame.clockX, top = frame.clockY;
+  Text(digits, clock.hours, 0, left + 132, top, 120, 0, 1);
+  Text(digits, clock.minutes, 0, left + 160, top, 120, 0, -1);
+  Text(colon, ":", 0, left + 146, top, 120, 0, 0);
+  if (clock.month >= 1 && clock.month <= 12) Text(date, baked::Months[clock.month - 1], 1, left + 138, top + 116, 40, 7.48f, 1);
+  Text(date, clock.day, 1, left + 154, top + 116, 40, 7.48f, -1);
+  // Premultiplied adaptive dark halo behind glyphs (invisible on black space) + subtle theme_accent tint on date/colon.
+  float acc[3];
+  for (int i = 0; i < 3; ++i) acc[i] = std::pow(std::clamp(settings.accent[i], 0.0f, 1.0f), 1.0f / 2.2f);
+  const float luma = 0.2126f * acc[0] + 0.7152f * acc[1] + 0.0722f * acc[2];
+  const float lift = luma < 0.55f ? (0.55f - luma) / std::max(1.0f - luma, 0.01f) : 0.0f;
+  float dateRgb[3], digitRgb[3];
+  for (int i = 0; i < 3; ++i)
+  {
+    const float lifted = acc[i] + (0.96f - acc[i]) * lift;
+    dateRgb[i] = lifted * 0.78f + 0.96f * 0.22f;
+    digitRgb[i] = 0.96f * 0.82f + lifted * 0.18f;
+  }
+  glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+  glUseProgram(m_glyph);
+  Bind(At(m_glyph, "uAtlas"), 0, GL_TEXTURE_2D, m_atlas);
+  Bind(At(m_glyph, "uScene"), 1, GL_TEXTURE_2D, m_scene.texture);
+  glBindBuffer(GL_ARRAY_BUFFER, m_textBuffer);
+  glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, nullptr);
+  struct Run { const std::vector<float>* quads; float alpha, ceiling; const float* rgb; };
+  const Run runs[] = {{&digits, 0.34f, 0.86f, digitRgb}, {&colon, 0.24f, 0.65f, dateRgb}, {&date, 0.28f, 0.78f, dateRgb}};
+  for (const Run& run : runs)
+  {
+    glBufferData(GL_ARRAY_BUFFER, run.quads->size() * sizeof(float), run.quads->data(), GL_STREAM_DRAW);
+    glUniform4f(At(m_glyph, "uColour"), run.rgb[0], run.rgb[1], run.rgb[2], run.alpha * frame.clockFade);
+    glUniform3f(At(m_glyph, "uAdapt"), m_exposure, frame.clockFade, run.ceiling);
+    glDrawArrays(GL_TRIANGLES, 0, static_cast<int>(run.quads->size() / 4));
+  }
 }
 
 bool Renderer::Init(const std::string& dataFolder)
@@ -309,7 +388,9 @@ bool Renderer::Init(const std::string& dataFolder)
       || !Load(dataFolder + "galaxies.bin", farHeader, far, static_cast<size_t>(baked::FarGalaxies) * sizeof(Point)))
     return false;
   m_sky = Program(shader::ScreenVert, shader::LensSkyFrag);
+  m_skyPlain = Program(shader::ScreenVert, shader::SkyPlainFrag);
   m_field = Program(shader::FieldVert, shader::PointsFrag);
+  m_fieldPlain = Program(shader::FieldPlainVert, shader::PointsFrag);
   m_points = Program(shader::PointsVert, shader::PointsFrag);
   m_disk = Program(shader::ScreenVert, shader::LensDiskFrag);
   m_beam = Program(shader::ScreenVert, shader::BeamFrag);
@@ -385,7 +466,7 @@ bool Renderer::Init(const std::string& dataFolder)
   glGenFramebuffers(1, &m_packed.buffer);
   glBindFramebuffer(GL_FRAMEBUFFER, m_packed.buffer);
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_packed.texture, 0);
-  if (!Float(m_meter, MeterSize, MeterSize, true) && m_error.empty()) m_error = "the GPU cannot draw into a 16-bit float target";
+  if (!Float(m_meter, MeterSize, MeterSize, true, true) && m_error.empty()) m_error = "the GPU cannot draw into a 16-bit float target";
   glBindTexture(GL_TEXTURE_2D, 0);
   glBindFramebuffer(GL_FRAMEBUFFER, m_screen);
   if (!m_error.empty())
@@ -413,7 +494,7 @@ void Renderer::Release()
   drop(m_scene), drop(m_cloud[0]), drop(m_cloud[1]), drop(m_meter), drop(m_packed);
   for (auto& level : m_glow)
     for (Target& target : level) drop(target);
-  for (unsigned* program : {&m_sky, &m_field, &m_points, &m_disk, &m_beam, &m_globe, &m_nebula, &m_dust, &m_copy, &m_sun, &m_blur, &m_tone, &m_pack, &m_glyph, &m_galaxy})
+  for (unsigned* program : {&m_sky, &m_skyPlain, &m_field, &m_fieldPlain, &m_points, &m_disk, &m_beam, &m_globe, &m_nebula, &m_dust, &m_copy, &m_sun, &m_blur, &m_tone, &m_pack, &m_glyph, &m_galaxy})
   {
     if (*program) glDeleteProgram(*program);
     *program = 0;
@@ -587,18 +668,61 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   };
   glEnableVertexAttribArray(0);
 
-  // 1. The far sky, bent round the hole. The shadow stays clear black.
-  looking(m_sky);
-  if (lens)
-    glUniform4f(At(m_sky, "uLens"), m_shadow, std::log(m_first), 1 / (std::log(Pi - m_shadow) - std::log(m_first)), 1);
-  else
-    glUniform4f(At(m_sky, "uLens"), 0, 0, 0, 0);
-  glUniform2f(At(m_sky, "uGain"), baked::SkyMax * frame.sky, frame.fade);
-  Bind(At(m_sky, "uSky"), 0, GL_TEXTURE_CUBE_MAP, m_cube);
-  Bind(At(m_sky, "uBend"), 1, GL_TEXTURE_2D, m_bend);
-  Quad();
-  glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+  // Black seam fast path: skip all scene, glow, and meter passes when fade is zero.
+  if (frame.fade <= 0)
+  {
+    glBindFramebuffer(GL_FRAMEBUFFER, m_scene.buffer);
+    glViewport(0, 0, sceneWidth, sceneHeight);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_BLEND);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glBindTexture(GL_TEXTURE_2D, m_scene.texture);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_screen);
+    glViewport(x, y, width, height);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glEnableVertexAttribArray(0);
+    glEnable(GL_BLEND);
+    DrawClock(frame, settings, clock);
+    glDisableVertexAttribArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glUseProgram(0);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE_MINUS_DST_ALPHA, GL_ONE);
+    m_mean = 0;
+    ++m_frames;
+    return true;
+  }
+
+  // 1. The far sky, bent round the hole (or plain cubemap when no hole is active). Skip when sky gain is zero.
+  if (frame.sky > 0)
+  {
+    if (lens)
+    {
+      looking(m_sky);
+      glUniform4f(At(m_sky, "uLens"), m_shadow, std::log(m_first), 1 / (std::log(Pi - m_shadow) - std::log(m_first)), 1);
+      glUniform2f(At(m_sky, "uGain"), baked::SkyMax * frame.sky, frame.fade);
+      Bind(At(m_sky, "uSky"), 0, GL_TEXTURE_CUBE_MAP, m_cube);
+      Bind(At(m_sky, "uBend"), 1, GL_TEXTURE_2D, m_bend);
+    }
+    else
+    {
+      glUseProgram(m_skyPlain);
+      glUniformMatrix3fv(At(m_skyPlain, "uCamera"), 1, GL_FALSE, camera);
+      glUniform2f(At(m_skyPlain, "uTan"), tanX, tanY);
+      glUniform2f(At(m_skyPlain, "uGain"), baked::SkyMax * frame.sky, frame.fade);
+      Bind(At(m_skyPlain, "uSky"), 0, GL_TEXTURE_CUBE_MAP, m_cube);
+    }
+    Quad();
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+  }
 
   // Outside the star layer of the galaxy: the far galaxies, then the model of the galaxy over the sky.
   const GalaxyView& galaxy = frame.galaxy;
@@ -621,29 +745,30 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   }
 
   // 2. The stars, each at a place in space, as additive points. Spatial buckets allow conservative frustum culling
-  // on unlensed frames, while Quiet sky draws each bucket's exact share of the global top-25% set (plus all cluster members).
+  // on unlensed frames using a dedicated unlensed shader, while Quiet sky draws each bucket's exact top-25% share.
   if (frame.stars > 0 && frame.fade > 0)
   {
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE);
-    glUseProgram(m_field);
-    vec3(m_field, "uEye", frame.eye);
-    glUniform3f(At(m_field, "uCap"), StarCap, ClusterCap, static_cast<float>(baked::ClusterMembers));
-    glUniform2f(At(m_field, "uHide"), static_cast<float>(baked::Supergiant), frame.star.disc);
-    Bind(At(m_field, "uImages"), 0, GL_TEXTURE_2D, m_images);
+    const unsigned starProg = lens ? m_field : m_fieldPlain;
+    glUseProgram(starProg);
+    vec3(starProg, "uEye", frame.eye);
+    glUniform3f(At(starProg, "uCap"), StarCap, ClusterCap, static_cast<float>(baked::ClusterMembers));
+    glUniform2f(At(starProg, "uHide"), static_cast<float>(baked::Supergiant), frame.star.disc);
+    if (lens) Bind(At(m_field, "uImages"), 0, GL_TEXTURE_2D, m_images);
     glEnableVertexAttribArray(1);
     glBindBuffer(GL_ARRAY_BUFFER, m_starBuffer);
     glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, baked::StarStride, nullptr);
     glVertexAttribPointer(1, 3, GL_UNSIGNED_SHORT, GL_TRUE, baked::StarStride, reinterpret_cast<void*>(4 * sizeof(float)));
-    glUniformMatrix3fv(At(m_field, "uView"), 1, GL_FALSE, view);
-    vec3(m_field, "uHole", toHole);
-    glUniform1f(At(m_field, "uPixel"), pixel);
+    glUniformMatrix3fv(At(starProg, "uView"), 1, GL_FALSE, view);
+    if (lens) vec3(m_field, "uHole", toHole);
+    glUniform1f(At(starProg, "uPixel"), pixel);
     const float starGain = frame.fade * frame.stars;
     if (!lens)
     {
       const float cosX = 1 / std::sqrt(1 + tanX * tanX), sinX = tanX * cosX;
       const float cosY = 1 / std::sqrt(1 + tanY * tanY), sinY = tanY * cosY;
-      glUniform4f(At(m_field, "uPass"), 0.0f, starGain, m_shadow, 0.0f);
+      glUniform4f(At(m_fieldPlain, "uPass"), 0.0f, starGain, 0.0f, 0.0f);
       for (int i = 0; i < baked::BucketCount; ++i)
       {
         const baked::StarBucket& b = baked::StarBuckets[i];
@@ -781,12 +906,10 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     glUseProgram(m_blur);
     glBindFramebuffer(GL_FRAMEBUFFER, m_cloud[1].buffer);
     Bind(At(m_blur, "uSource"), 0, GL_TEXTURE_2D, m_cloud[0].texture);
-    glUniform4f(At(m_blur, "uBlur"), 1.0f / m_cloud[0].width, 0, CloudBlur, 0);
-    Quad();
+    Blur(1.0f / m_cloud[0].width, 0, CloudBlur, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, m_cloud[0].buffer);
     glBindTexture(GL_TEXTURE_2D, m_cloud[1].texture);
-    glUniform4f(At(m_blur, "uBlur"), 0, 1.0f / m_cloud[0].height, CloudBlur, 0);
-    Quad();
+    Blur(0, 1.0f / m_cloud[0].height, CloudBlur, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, m_scene.buffer);
     glViewport(0, 0, sceneWidth, sceneHeight);
     glEnable(GL_BLEND);
@@ -844,12 +967,10 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     glBindFramebuffer(GL_FRAMEBUFFER, across.buffer);
     glViewport(0, 0, across.width, across.height);
     glBindTexture(GL_TEXTURE_2D, m_scene.texture);
-    glUniform4f(At(m_blur, "uBlur"), 1.0f / across.width, 0, sigma, std::log2(static_cast<float>(Glow[level].scale)));
-    Quad();
+    Blur(1.0f / across.width, 0, sigma, std::log2(static_cast<float>(Glow[level].scale)));
     glBindFramebuffer(GL_FRAMEBUFFER, down.buffer);
     glBindTexture(GL_TEXTURE_2D, across.texture);
-    glUniform4f(At(m_blur, "uBlur"), 0, 1.0f / down.height, sigma, 0);
-    Quad();
+    Blur(0, 1.0f / down.height, sigma, 0);
   }
 
   // 11. The light meter: the mean display light of this frame, for the exposure two frames from now.
@@ -882,43 +1003,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
 
   // 13. Clock and date.
   glEnable(GL_BLEND);
-  if (!clock.hours.empty())
-  {
-    std::vector<float> digits, colon, date;
-    const float left = frame.clockX, top = frame.clockY;
-    Text(digits, clock.hours, 0, left + 132, top, 120, 0, 1);
-    Text(digits, clock.minutes, 0, left + 160, top, 120, 0, -1);
-    Text(colon, ":", 0, left + 146, top, 120, 0, 0);
-    if (clock.month >= 1 && clock.month <= 12) Text(date, baked::Months[clock.month - 1], 1, left + 138, top + 116, 40, 7.48f, 1);
-    Text(date, clock.day, 1, left + 154, top + 116, 40, 7.48f, -1);
-    // Premultiplied adaptive dark halo behind glyphs (invisible on black space) + subtle theme_accent tint on date/colon.
-    float acc[3];
-    for (int i = 0; i < 3; ++i) acc[i] = std::pow(std::clamp(settings.accent[i], 0.0f, 1.0f), 1.0f / 2.2f);
-    const float luma = 0.2126f * acc[0] + 0.7152f * acc[1] + 0.0722f * acc[2];
-    const float lift = luma < 0.55f ? (0.55f - luma) / std::max(1.0f - luma, 0.01f) : 0.0f;
-    float dateRgb[3], digitRgb[3];
-    for (int i = 0; i < 3; ++i)
-    {
-      const float lifted = acc[i] + (0.96f - acc[i]) * lift;
-      dateRgb[i] = lifted * 0.78f + 0.96f * 0.22f;
-      digitRgb[i] = 0.96f * 0.82f + lifted * 0.18f;
-    }
-    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    glUseProgram(m_glyph);
-    Bind(At(m_glyph, "uAtlas"), 0, GL_TEXTURE_2D, m_atlas);
-    Bind(At(m_glyph, "uScene"), 1, GL_TEXTURE_2D, m_scene.texture);
-    glBindBuffer(GL_ARRAY_BUFFER, m_textBuffer);
-    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, nullptr);
-    struct Run { const std::vector<float>* quads; float alpha, ceiling; const float* rgb; };
-    const Run runs[] = {{&digits, 0.34f, 0.86f, digitRgb}, {&colon, 0.24f, 0.65f, dateRgb}, {&date, 0.28f, 0.78f, dateRgb}};
-    for (const Run& run : runs)
-    {
-      glBufferData(GL_ARRAY_BUFFER, run.quads->size() * sizeof(float), run.quads->data(), GL_STREAM_DRAW);
-      glUniform4f(At(m_glyph, "uColour"), run.rgb[0], run.rgb[1], run.rgb[2], run.alpha * frame.clockFade);
-      glUniform3f(At(m_glyph, "uAdapt"), m_exposure, frame.clockFade, run.ceiling);
-      glDrawArrays(GL_TRIANGLES, 0, static_cast<int>(run.quads->size() / 4));
-    }
-  }
+  DrawClock(frame, settings, clock);
 
   glDisableVertexAttribArray(0);
   glBindBuffer(GL_ARRAY_BUFFER, 0);

@@ -36,12 +36,14 @@ private:
   int At(unsigned program, const char* name);
   void Text(std::vector<float>& quads, const std::string& text, int set, float x, float top, float boxHeight, float tracking, int align);
   unsigned Texture2D(int internal, int width, int height, unsigned format, unsigned type, const void* data, bool mips, bool repeat);
-  bool Float(Target& target, int width, int height, bool mips);
+  bool Float(Target& target, int width, int height, bool mips, bool singleChannel = false);
+  void Blur(float stepX, float stepY, float sigma, float level);
+  void DrawClock(const Frame& frame, const Settings& settings, const ClockText& clock);
   void Lens(const HoleView& hole);
   void Quad();
   bool m_ready = false;
   std::string m_error;
-  unsigned m_sky = 0, m_field = 0, m_points = 0, m_disk = 0, m_beam = 0, m_globe = 0, m_nebula = 0, m_dust = 0, m_copy = 0, m_sun = 0, m_blur = 0, m_tone = 0, m_pack = 0;
+  unsigned m_sky = 0, m_skyPlain = 0, m_field = 0, m_fieldPlain = 0, m_points = 0, m_disk = 0, m_beam = 0, m_globe = 0, m_nebula = 0, m_dust = 0, m_copy = 0, m_sun = 0, m_blur = 0, m_tone = 0, m_pack = 0;
   unsigned m_glyph = 0, m_galaxy = 0;
   std::map<std::pair<unsigned, std::string>, int> m_uniforms;
   int m_screen = 0;

@@ -4,7 +4,9 @@ namespace starlight::shader
 {
 inline constexpr char ScreenVert[] = R"GLSL(@screen_vert@)GLSL";
 inline constexpr char LensSkyFrag[] = R"GLSL(@lens_sky_frag@)GLSL";
+inline constexpr char SkyPlainFrag[] = R"GLSL(@sky_plain_frag@)GLSL";
 inline constexpr char FieldVert[] = R"GLSL(@field_vert@)GLSL";
+inline constexpr char FieldPlainVert[] = R"GLSL(@field_plain_vert@)GLSL";
 inline constexpr char PointsVert[] = R"GLSL(@points_vert@)GLSL";
 inline constexpr char PointsFrag[] = R"GLSL(@points_frag@)GLSL";
 inline constexpr char LensDiskFrag[] = R"GLSL(@lens_disk_frag@)GLSL";
