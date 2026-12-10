@@ -19,7 +19,7 @@ out vec4 fragment;
 const highp float PI = 3.14159265;
 const highp float LOG2E = 1.44269504;
 
-void evalLean(highp float swept, highp float az, highp vec2 du, out mediump float lit, out mediump float clr)
+void evalLean(highp float swept, highp float az, highp vec2 du, out highp float lit, out mediump float clr)
 {
   lit = 0.0;
   clr = 1.0;
@@ -41,8 +41,8 @@ void evalLean(highp float swept, highp float az, highp vec2 du, out mediump floa
   mediump float e1 = clamp((float(uDisk.y) - rm) * (1.0 / 6.5), 0.0, 1.0);
   mediump float edge = (e0 * e0 * (3.0 - 2.0 * e0)) * (e1 * e1 * (3.0 - 2.0 * e1));
   mediump float light = ((1.0 - float(uDiskInv.w) * sqrtU) * (uScaled * uScaled * uScaled)) * edge;
-  mediump float shift = (1.0 + turn * vKin.x) * vKin.y * inversesqrt(max(1.0 - 3.0 * um, 1e-3));
-  mediump float lev = light / (shift * shift * shift);
+  highp float shift = max((1.0 + float(turn) * float(vKin.x)) * float(vKin.y) * inversesqrt(max(1.0 - 3.0 * u, 1e-3)), 1e-3);
+  highp float lev = min(float(light) / (shift * shift * shift), 60000.0);
   mediump float sL = clamp(light * (1.0 / 1.2), 0.0, 1.0);
   clr = 1.0 - clamp(edge * (0.55 + 0.4 * (sL * sL * (3.0 - 2.0 * sL))), 0.0, 0.96);
   mediump float a = textureLod(uNoise, vec2(az + float(turn) * uFlow0.x + uFlow0.y, v), lod).r;
@@ -59,19 +59,20 @@ void evalLean(highp float swept, highp float az, highp vec2 du, out mediump floa
       if (d2 < 12.0) n += float(uSpot[i].z) * exp2(float(-d2 * LOG2E));
     }
   }
-  lit = max(lev, 0.0) * (max(n, 0.0) * float(uDisk.w) * uLevel.x);
+  lit = max(lev, 0.0) * (max(float(n), 0.0) * uDisk.w * float(uLevel.x));
 }
 
 void main()
 {
   highp vec2 du = vec2(dFdx(vAz), dFdy(vAz)) * 4096.0;
-  mediump float lit0, clr0, lit1, clr1;
+  highp float lit0, lit1;
+  mediump float clr0, clr1;
   evalLean(vFirst, vAz, du, lit0, clr0);
   evalLean(vFirst + PI, fract(vAz + 0.5), du, lit1, clr1);
-  mediump float sum = lit0 + clr0 * lit1;
+  highp float sum = lit0 + float(clr0) * lit1;
   mediump float through = clr0 * clr1;
-  mediump vec3 rgb = sum > 0.0
-    ? (sum * sqrt(min(sum * (1.0 / 2.2), 4.0))) * mix(uTint, vec3(1.0), clamp(sum * (1.0 / 2.2) - 0.55, 0.0, 1.0))
+  highp vec3 rgb = sum > 0.0
+    ? min((sum * sqrt(min(sum * (1.0 / 2.2), 4.0))) * mix(vec3(uTint), vec3(1.0), clamp(sum * (1.0 / 2.2) - 0.55, 0.0, 1.0)), vec3(60000.0))
     : vec3(0.0);
-  fragment = vec4(rgb * uLevel.y, 1.0 - through);
+  fragment = vec4(rgb * float(uLevel.y), 1.0 - through);
 }

@@ -64,7 +64,7 @@ void main()
     vPh = vec4(0.0, 0.0, -1.0, 0.0);
     vFirst = first;
     vAz = 0.0;
-    vKin = vec2(0.0, -1.0);
+    vKin = vec2(0.0, 1.0);
     float c0 = cos(uRows.x), s0 = sin(uRows.x);
     vec3 clip0 = uView * (c0 * uHole + s0 * e);
     gl_Position = vec4(clip0.xy, 0.0, clip0.z);
@@ -81,12 +81,13 @@ void main()
   else if (aGrid.x > 1.0 - 1e-4) az0 = uMeshCfg.w;
   vec4 ph = samplePhase(look);
   if (ph.z >= 0.0) ph.z = ph.z * (255.0 / 256.0) + (0.5 / 256.0);
+  vec2 path = arriving(c, s);
+  if (path.x < 0.0) ph.z = -1.0;
   vPh = ph;
   vFirst = first;
   vAz = az0;
-  vec2 path = arriving(c, s);
   float turnSign = dot(cross(e, uHole), uDiskN);
-  vKin = vec2(path.x * turnSign, path.x >= 0.0 ? (1.0 / max(path.y, 1e-4)) : -1.0);
+  vKin = path.x >= 0.0 ? vec2(path.x * turnSign, 1.0 / max(path.y, 1e-4)) : vec2(0.0, 1.0);
   vec3 clip = uView * d;
   gl_Position = vec4(clip.xy, 0.0, clip.z);
 }

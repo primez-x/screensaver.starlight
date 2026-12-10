@@ -11,12 +11,12 @@ out vec4 fragment;
 void main()
 {
   vec3 shown = clamp(texture(uSky, vSource).rgb * uGain.x, 0.0, 0.34);
-  vec3 scene = skyLight(shown);
-  float peak = max(scene.r, max(scene.g, scene.b));
-  vec3 tinted = scene * vShift;
-  float tintedPeak = max(tinted.r, max(tinted.g, tinted.b));
-  if (tintedPeak > 0.0) scene = tinted * (peak / tintedPeak);
+  highp vec3 scene = vec3(skyLight(shown));
+  highp float peak = max(scene.r, max(scene.g, scene.b));
+  highp vec3 tinted = scene * vec3(vShift);
+  highp float tintedPeak = max(tinted.r, max(tinted.g, tinted.b));
+  if (tintedPeak > 1e-9) scene = tinted * (peak / tintedPeak);
   highp float g2 = vGain * vGain;
-  float boost = float(min(g2 * g2, 60.0));
-  fragment = vec4(scene * (boost * uGain.y), 1.0);
+  highp float boost = min(g2 * g2, 60.0);
+  fragment = vec4(min(scene * (boost * float(uGain.y)), vec3(60000.0)), 1.0);
 }

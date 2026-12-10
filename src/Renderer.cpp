@@ -452,7 +452,12 @@ bool Renderer::Float(Target& target, int width, int height, bool mips, TargetFor
     if (mips) glGenerateMipmap(GL_TEXTURE_2D);
     glBindFramebuffer(GL_FRAMEBUFFER, target.buffer);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target.texture, 0);
-    return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return false;
+    glDisable(GL_SCISSOR_TEST);
+    glViewport(0, 0, width, height);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    return true;
   };
   target.width = width, target.height = height;
   if (targetFormat == TargetFormat::Rgba8)
@@ -1634,8 +1639,12 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     const int galW = std::max(sceneWidth / 2, 1), galH = std::max(sceneHeight / 2, 1);
     if (m_gal[0].width != galW || m_gal[0].height != galH)
     {
-      Float(m_gal[0], galW, galH, false, TargetFormat::Rgba16f);
-      Float(m_gal[1], galW, galH, false, TargetFormat::Rgba16f);
+      if (!Float(m_gal[0], galW, galH, false, TargetFormat::Rgba16f) || !Float(m_gal[1], galW, galH, false, TargetFormat::Rgba16f))
+      {
+        m_error = "the GPU cannot draw into a 16-bit float target";
+        glBindFramebuffer(GL_FRAMEBUFFER, m_screen);
+        return false;
+      }
       m_galReady = m_galPrevValid = false;
       m_galFront = m_galStrip = 0;
     }
@@ -1788,9 +1797,11 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
       glActiveTexture(GL_TEXTURE0);
       glBindTexture(GL_TEXTURE_3D, 0);
       // Single-pass 4-tap bilinear 3x3 Gaussian (CloudBlur = 0.60) into m_cloud[1], replacing two FBO passes.
-      const GLenum cloudAttach = GL_COLOR_ATTACHMENT0;
+      // Clear [cl, cb, cr, ct] before the scissored draw so Pass 7 bilinear taps never read stale or uninitialized border texels.
       glBindFramebuffer(GL_FRAMEBUFFER, m_cloud[1].buffer);
-      glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &cloudAttach);
+      glScissor(cl, cb, cr - cl, ct - cb);
+      glClearColor(0, 0, 0, 0);
+      glClear(GL_COLOR_BUFFER_BIT);
       glScissor(bl, bb, br - bl, bt - bb);
       glUseProgram(m_down4);
       glUniform2f(At(m_down4, "uOffset"), CloudBlurDelta / cw, CloudBlurDelta / ch);
@@ -1837,8 +1848,8 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     int left, bottom, right, top;
     if (projectBox(star.centre, GiantReach, cw, ch, left, bottom, right, top))
     {
-      const int cl = std::max(0, left - 2), cb = std::max(0, bottom - 2);
-      const int cr = std::min(cw, right + 2), ct = std::min(ch, top + 2);
+      const int cl = std::max(0, left - 3), cb = std::max(0, bottom - 3);
+      const int cr = std::min(cw, right + 3), ct = std::min(ch, top + 3);
       glBindFramebuffer(GL_FRAMEBUFFER, corona.buffer);
       glViewport(0, 0, cw, ch);
       glEnable(GL_SCISSOR_TEST);

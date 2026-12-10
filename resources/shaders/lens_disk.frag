@@ -354,5 +354,5 @@ void main()
       through += share * transmit;
     }
   }
-  fragment = vec4(light * uLevel.y, 1.0 - through);
+  fragment = vec4(min(light * uLevel.y, vec3(60000.0)), 1.0 - through);
 }

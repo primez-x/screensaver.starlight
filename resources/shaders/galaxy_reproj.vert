@@ -21,7 +21,14 @@ void main()
     float tPlane = clamp((-uEye.z * d.z) / (dz2 + 4e-4), 0.0, 60.0);
     float w = smoothstep(0.0, 0.04, abs(d.z));
     vec3 hit = uEye + d * tPlane;
-    dCache = normalize(mix(d, normalize(hit - uCacheEye), w));
+    vec3 toHit = hit - uCacheEye;
+    float len2 = dot(toHit, toHit);
+    if (len2 > 1e-8)
+    {
+      vec3 blended = mix(d, toHit * inversesqrt(len2), w);
+      float b2 = dot(blended, blended);
+      if (b2 > 1e-8) dCache = blended * inversesqrt(b2);
+    }
   }
   vec3 clip = uCacheView * dCache;
   vClipZ = clip.z;
