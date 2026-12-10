@@ -32,7 +32,7 @@ constexpr float DustShine[3] = {0.26f, 0.46f, 1.0f};
 static_assert(sizeof(Lamp) == 4 * sizeof(float), "the lamps go to the dust shader as rows of four numbers");
 // The look of the galaxy model: light gain (the band of the model then equals the sky map at the place of the Sun),
 // dust strength, height of the star layer in kiloparsecs, march steps of a flat ray, height levels of a steep ray.
-constexpr float GalaxyGain = 0.0018f, GalaxyDust = 1, GalaxyHeight = 0.11f, GalaxySteps = 160, GalaxyLevels = 48;
+constexpr float GalaxyGain = 0.0018f, GalaxyDust = 1, GalaxyHeight = 0.11f, GalaxySteps = 112, GalaxyLevels = 20;
 static_assert(sizeof(Point) == 8 * sizeof(float), "the file of the far galaxies holds rows in the layout of Point");
 // A cloud march takes few steps and shifts the steps from pixel to pixel. Without a blur that shift shows as a weave
 // in the cloud. Sigma of the blur in pixels of the cloud target.
