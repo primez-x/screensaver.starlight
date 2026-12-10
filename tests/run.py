@@ -52,6 +52,8 @@ def load_sld2(path, expect_header, expect_bytes):
 # Every data file must carry the header and uncompressed size that Baked.h promises to the renderer.
 baked = (root / "src/Baked.h").read_text()
 value = lambda name: int(re.search(r"\b%s = (\d+)" % name, baked)[1])
+ints = lambda name: [int(v) for v in re.findall(r"\d+", re.search(r"\b%s\[\d+\] = \{(.*?)\};" % name, baked, re.S)[1])]
+neb_atlas, clu_atlas = ints("NebulaAtlas"), ints("ClusterAtlas")
 expected = {
     "stars.bin": ((value("Stars"), value("StarStride"), 0), value("Stars") * value("StarStride")),
     "sky.bin": ((value("Face"), value("Face"), 3), 6 * value("Face") ** 2 * 3),
@@ -61,9 +63,10 @@ expected = {
     "rings.bin": ((value("RingCount"), 1, 4), value("RingCount") * 4),
     "moon.bin": ((value("MoonWidth"), value("MoonHeight"), 3), value("MoonWidth") * value("MoonHeight") * 3),
     "clouds.bin": ((value("CloudSize"), value("CloudSize"), 3), value("CloudSize") ** 3 * 3),
-    "nebula.bin": ((value("NebulaSize"), value("NebulaSize"), 1), value("NebulaSize") ** 3),
-    "nebula_skip.bin": ((value("SkipSize"), value("SkipSize"), 1), value("SkipSize") ** 3),
-    "cluster_skip.bin": ((value("SkipSize"), value("SkipSize"), 1), value("SkipSize") ** 3),
+    "nebula_ind.bin": ((value("BrickGrid"), value("BrickGrid"), 4), value("BrickGrid") ** 3 * 4),
+    "nebula_bricks.bin": ((neb_atlas[0], neb_atlas[1] * neb_atlas[2], 4), neb_atlas[0] * neb_atlas[1] * neb_atlas[2] * 4),
+    "cluster_ind.bin": ((value("BrickGrid"), value("BrickGrid"), 4), value("BrickGrid") ** 3 * 4),
+    "cluster_bricks.bin": ((clu_atlas[0], clu_atlas[1] * clu_atlas[2], 1), clu_atlas[0] * clu_atlas[1] * clu_atlas[2]),
     "galaxy.bin": ((value("GalaxyMap"), value("GalaxyMap"), 3), value("GalaxyMap") ** 2 * 3),
     "galaxies.bin": ((value("FarGalaxies"), 8, 0), value("FarGalaxies") * 32),
     "glyphs.bin": ((value("AtlasWidth"), value("AtlasHeight"), value("AtlasChannels")),

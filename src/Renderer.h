@@ -56,7 +56,7 @@ private:
   int m_clockStarts[3] = {};
   std::vector<float> m_bucketPeak;             // max peak10 per star bucket for CPU brightness and secondary cone culling
   unsigned m_cube = 0, m_noise = 0, m_atlas = 0, m_bend = 0, m_images = 0, m_geo = 0, m_phase = 0, m_planetMap = 0, m_ringMap = 0, m_moonMap = 0;
-  unsigned m_clouds = 0, m_column = 0, m_nebulaSkip = 0, m_clusterSkip = 0;  // 3D volumes and 64^3 empty-space skip maps
+  unsigned m_clouds = 0, m_nebulaInd = 0, m_nebulaBricks = 0, m_clusterInd = 0, m_clusterBricks = 0;  // 3D noise and sparse 256^3 cloud brick atlases
   unsigned m_map = 0;                        // top view of the galaxy
   // The light path tables in m_bend and m_images hold the camera state `m_camera`; m_phase holds disk phases lazily.
   // `m_tableRadius`/`m_tableSpeed` and `m_phaseRadius`/`m_phaseSpeed` track the last uploaded camera state; 0 before first hole.

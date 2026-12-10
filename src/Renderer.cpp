@@ -21,11 +21,8 @@ constexpr float DiskScale = 1.102f;              // disk light scale: the far vi
 // Largest light of one star before the hole bends that light. A star that the route passes must not flash; the members
 // of the star cluster are the sight of a stop and stand close to the camera there.
 constexpr float StarCap = 70, ClusterCap = 900;
-// The look of the nebula: light gain, dust strength, march steps, power of the star group; the colours of hydrogen
-// light, oxygen light and the ionisation fronts; the colour of starlight that the dust reflects.
-constexpr float NebulaGain = 0.62f, NebulaDust = 16, NebulaSteps = 64, NebulaPower = 1;
-constexpr float NebulaPalette[9] = {1.0f, 0.15f, 0.20f, 0.08f, 0.72f, 0.70f, 1.0f, 0.22f, 0.10f};
-constexpr float NebulaShine[3] = {0.35f, 0.50f, 1.0f};
+// The look of the nebula: light gain, dust strength, and march steps (emission and extinction live in nebula_bricks.bin).
+constexpr float NebulaGain = 0.62f, NebulaDust = 16, NebulaSteps = 64;
 // The look of the dust of the star cluster: light gain, march steps, and colour of reflected starlight.
 constexpr float DustGain = 3.2f, DustSteps = 64;
 constexpr float DustShine[3] = {0.26f, 0.46f, 1.0f};
@@ -337,18 +334,20 @@ bool Renderer::Init(const std::string& dataFolder)
   Release();
   m_error.clear();
   glGetIntegerv(GL_FRAMEBUFFER_BINDING, &m_screen);
-  std::vector<unsigned char> stars, sky, noise, geo, atlas, planet, rings, moon, clouds, column, nebSkip, cluSkip, map, far;
+  std::vector<unsigned char> stars, sky, noise, geo, atlas, planet, rings, moon, clouds, nebInd, nebBricks, cluInd, cluBricks, map, far;
   unsigned starHeader[3] = {baked::Stars, baked::StarStride, 0}, skyHeader[3] = {baked::Face, baked::Face, 3};
   unsigned noiseHeader[3] = {baked::NoiseWidth, baked::NoiseHeight, 1}, geoHeader[3] = {baked::GeoWidth, baked::GeoHeight, 2};
   unsigned atlasHeader[3] = {baked::AtlasWidth, baked::AtlasHeight, baked::AtlasChannels};
   unsigned planetHeader[3] = {baked::PlanetWidth, baked::PlanetHeight, 3}, ringHeader[3] = {baked::RingCount, 1, 4};
   unsigned moonHeader[3] = {baked::MoonWidth, baked::MoonHeight, 3};
-  unsigned cloudHeader[3] = {baked::CloudSize, baked::CloudSize, 3}, columnHeader[3] = {baked::NebulaSize, baked::NebulaSize, 1};
-  unsigned skipHeader[3] = {baked::SkipSize, baked::SkipSize, 1};
+  unsigned cloudHeader[3] = {baked::CloudSize, baked::CloudSize, 3}, indHeader[3] = {baked::BrickGrid, baked::BrickGrid, 4};
+  unsigned nebBrickHeader[3] = {static_cast<unsigned>(baked::NebulaAtlas[0]), static_cast<unsigned>(baked::NebulaAtlas[1] * baked::NebulaAtlas[2]), 4};
+  unsigned cluBrickHeader[3] = {static_cast<unsigned>(baked::ClusterAtlas[0]), static_cast<unsigned>(baked::ClusterAtlas[1] * baked::ClusterAtlas[2]), 1};
   unsigned mapHeader[3] = {baked::GalaxyMap, baked::GalaxyMap, 3}, farHeader[3] = {baked::FarGalaxies, 8, 0};
   const size_t cloudCells = static_cast<size_t>(baked::CloudSize) * baked::CloudSize * baked::CloudSize;
-  const size_t columnCells = static_cast<size_t>(baked::NebulaSize) * baked::NebulaSize * baked::NebulaSize;
-  const size_t skipCells = static_cast<size_t>(baked::SkipSize) * baked::SkipSize * baked::SkipSize;
+  const size_t indBytes = static_cast<size_t>(baked::BrickGrid) * baked::BrickGrid * baked::BrickGrid * 4;
+  const size_t nebBrickBytes = static_cast<size_t>(baked::NebulaAtlas[0]) * baked::NebulaAtlas[1] * baked::NebulaAtlas[2] * 4;
+  const size_t cluBrickBytes = static_cast<size_t>(baked::ClusterAtlas[0]) * baked::ClusterAtlas[1] * baked::ClusterAtlas[2];
   if (!Load(dataFolder + "stars.bin", starHeader, stars, static_cast<size_t>(baked::Stars) * baked::StarStride)
       || !Load(dataFolder + "sky.bin", skyHeader, sky, static_cast<size_t>(6) * baked::Face * baked::Face * 3)
       || !Load(dataFolder + "noise.bin", noiseHeader, noise, static_cast<size_t>(baked::NoiseWidth) * baked::NoiseHeight)
@@ -358,9 +357,10 @@ bool Renderer::Init(const std::string& dataFolder)
       || !Load(dataFolder + "rings.bin", ringHeader, rings, static_cast<size_t>(baked::RingCount) * 4)
       || !Load(dataFolder + "moon.bin", moonHeader, moon, static_cast<size_t>(baked::MoonWidth) * baked::MoonHeight * 3)
       || !Load(dataFolder + "clouds.bin", cloudHeader, clouds, cloudCells * 3)
-      || !Load(dataFolder + "nebula.bin", columnHeader, column, columnCells)
-      || !Load(dataFolder + "nebula_skip.bin", skipHeader, nebSkip, skipCells)
-      || !Load(dataFolder + "cluster_skip.bin", skipHeader, cluSkip, skipCells)
+      || !Load(dataFolder + "nebula_ind.bin", indHeader, nebInd, indBytes)
+      || !Load(dataFolder + "nebula_bricks.bin", nebBrickHeader, nebBricks, nebBrickBytes)
+      || !Load(dataFolder + "cluster_ind.bin", indHeader, cluInd, indBytes)
+      || !Load(dataFolder + "cluster_bricks.bin", cluBrickHeader, cluBricks, cluBrickBytes)
       || !Load(dataFolder + "galaxy.bin", mapHeader, map, static_cast<size_t>(baked::GalaxyMap) * baked::GalaxyMap * 3)
       || !Load(dataFolder + "galaxies.bin", farHeader, far, static_cast<size_t>(baked::FarGalaxies) * sizeof(Point)))
     return false;
@@ -468,22 +468,23 @@ bool Renderer::Init(const std::string& dataFolder)
   m_ringMap = Texture2D(GL_RGBA8, baked::RingCount, 1, GL_RGBA, GL_UNSIGNED_BYTE, rings.data(), true, false);
   m_moonMap = Texture2D(GL_RGB8, baked::MoonWidth, baked::MoonHeight, GL_RGB, GL_UNSIGNED_BYTE, moon.data(), true, true);
   m_map = Texture2D(GL_RGB8, baked::GalaxyMap, baked::GalaxyMap, GL_RGB, GL_UNSIGNED_BYTE, map.data(), true, false);
-  // 3D volumes: tiling cloud noise for Betelgeuse, baked nebula/cluster volumes, and 32^3 empty-space skip maps.
-  const auto volume = [](int internal, int size, unsigned format, const void* data, bool repeat, bool linear)
+  // 3D volumes: tiling cloud noise for Betelgeuse, plus sparse 256^3 brick atlases and 32^3 EDT indirection maps.
+  const auto volume = [](int internal, int w, int h, int d, unsigned format, const void* data, bool repeat, bool linear)
   {
     unsigned texture = 0;
     glGenTextures(1, &texture);
     glBindTexture(GL_TEXTURE_3D, texture);
-    glTexImage3D(GL_TEXTURE_3D, 0, internal, size, size, size, 0, format, GL_UNSIGNED_BYTE, data);
+    glTexImage3D(GL_TEXTURE_3D, 0, internal, w, h, d, 0, format, GL_UNSIGNED_BYTE, data);
     glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, linear ? GL_LINEAR : GL_NEAREST);
     glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, linear ? GL_LINEAR : GL_NEAREST);
     for (GLenum axis : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R}) glTexParameteri(GL_TEXTURE_3D, axis, repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE);
     return texture;
   };
-  m_clouds = volume(GL_RGB8, baked::CloudSize, GL_RGB, clouds.data(), true, true);
-  m_column = volume(GL_R8, baked::NebulaSize, GL_RED, column.data(), false, true);
-  m_nebulaSkip = volume(GL_R8, baked::SkipSize, GL_RED, nebSkip.data(), false, false);
-  m_clusterSkip = volume(GL_R8, baked::SkipSize, GL_RED, cluSkip.data(), false, false);
+  m_clouds = volume(GL_RGB8, baked::CloudSize, baked::CloudSize, baked::CloudSize, GL_RGB, clouds.data(), true, true);
+  m_nebulaInd = volume(GL_RGBA8, baked::BrickGrid, baked::BrickGrid, baked::BrickGrid, GL_RGBA, nebInd.data(), false, false);
+  m_nebulaBricks = volume(GL_RGBA8, baked::NebulaAtlas[0], baked::NebulaAtlas[1], baked::NebulaAtlas[2], GL_RGBA, nebBricks.data(), false, true);
+  m_clusterInd = volume(GL_RGBA8, baked::BrickGrid, baked::BrickGrid, baked::BrickGrid, GL_RGBA, cluInd.data(), false, false);
+  m_clusterBricks = volume(GL_R8, baked::ClusterAtlas[0], baked::ClusterAtlas[1], baked::ClusterAtlas[2], GL_RED, cluBricks.data(), false, true);
   glBindTexture(GL_TEXTURE_3D, 0);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
   m_bend = Texture2D(GL_R32F, BendCount, 1, GL_RED, GL_FLOAT, nullptr, false, false);
@@ -511,9 +512,9 @@ void Renderer::Release()
 {
   const unsigned buffers[] = {m_quadBuffer, m_skyMeshVbo, m_skyMeshIbo, m_starBuffer, m_bodyBuffer, m_textBuffer, m_farBuffer, m_reads[0], m_reads[1]};
   const unsigned textures[] = {m_cube, m_noise, m_atlas, m_bend, m_images, m_geo, m_phase, m_planetMap, m_ringMap, m_moonMap,
-                               m_clouds, m_column, m_nebulaSkip, m_clusterSkip, m_map};
+                               m_clouds, m_nebulaInd, m_nebulaBricks, m_clusterInd, m_clusterBricks, m_map};
   glDeleteBuffers(9, buffers);
-  glDeleteTextures(15, textures);
+  glDeleteTextures(16, textures);
   m_uniforms.clear();
   m_clockKey.clear();
   m_bucketPeak.clear();
@@ -535,7 +536,7 @@ void Renderer::Release()
   m_quadBuffer = m_skyMeshVbo = m_skyMeshIbo = m_starBuffer = m_bodyBuffer = m_textBuffer = m_farBuffer = m_reads[0] = m_reads[1] = 0;
   m_skyMeshIndices = 0;
   m_cube = m_noise = m_atlas = m_bend = m_images = m_geo = m_phase = m_planetMap = m_ringMap = m_moonMap = 0;
-  m_clouds = m_column = m_nebulaSkip = m_clusterSkip = m_map = 0;
+  m_clouds = m_nebulaInd = m_nebulaBricks = m_clusterInd = m_clusterBricks = m_map = 0;
   m_tableRadius = m_tableSpeed = m_phaseRadius = m_phaseSpeed = 0;
   m_exposure = 1, m_mean = 0, m_frames = 0;
   m_ready = false;
@@ -801,14 +802,11 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
         vec3(m_nebula, "uEye", nebula.eye);
         const float turn[9] = {nebula.x.x, nebula.y.x, nebula.z.x, nebula.x.y, nebula.y.y, nebula.z.y, nebula.x.z, nebula.y.z, nebula.z.z};
         glUniformMatrix3fv(At(m_nebula, "uTurn"), 1, GL_FALSE, turn);
-        glUniform4f(At(m_nebula, "uStar"), baked::NebulaStar[0], baked::NebulaStar[1], baked::NebulaStar[2], NebulaPower);
-        glUniform4f(At(m_nebula, "uLook"), NebulaGain * frame.fade * nebula.share, NebulaDust, baked::NebulaSeed, NebulaSteps);
-        glUniformMatrix3fv(At(m_nebula, "uPalette"), 1, GL_FALSE, NebulaPalette);
-        glUniform3fv(At(m_nebula, "uShine"), 1, NebulaShine);
-        glUniform2f(At(m_nebula, "uCube"), baked::NebulaHalf, baked::ColumnMax);
-        Bind(At(m_nebula, "uVolume"), 0, GL_TEXTURE_3D, m_clouds);
-        Bind(At(m_nebula, "uColumn"), 1, GL_TEXTURE_3D, m_column);
-        Bind(At(m_nebula, "uSkip"), 2, GL_TEXTURE_3D, m_nebulaSkip);
+        glUniform4f(At(m_nebula, "uLook"), NebulaGain * frame.fade * nebula.share, NebulaDust, baked::NebulaExtMax, NebulaSteps);
+        glUniform4f(At(m_nebula, "uAtlas"), baked::NebulaHalf, 1.0f / baked::NebulaAtlas[0], 1.0f / baked::NebulaAtlas[1], 1.0f / baked::NebulaAtlas[2]);
+        glUniform2f(At(m_nebula, "uScale"), 255.0f / baked::NebulaScaleStep, baked::NebulaScaleBias / baked::NebulaScaleStep);
+        Bind(At(m_nebula, "uInd"), 0, GL_TEXTURE_3D, m_nebulaInd);
+        Bind(At(m_nebula, "uBricks"), 1, GL_TEXTURE_3D, m_nebulaBricks);
       }
       else
       {
@@ -816,14 +814,13 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
         vec3(m_dust, "uEye", cluster.eye);
         glUniform4fv(At(m_dust, "uLamp"), cluster.lamps, reinterpret_cast<const float*>(cluster.lamp.data()));
         glUniform1i(At(m_dust, "uLamps"), cluster.lamps);
-        glUniform4f(At(m_dust, "uLook"), DustGain * frame.fade * cluster.share, baked::ClusterFibres, baked::ClusterSeed, DustSteps);
+        glUniform4f(At(m_dust, "uLook"), DustGain * frame.fade * cluster.share, 0.0f, 0.0f, DustSteps);
         glUniform3fv(At(m_dust, "uShine"), 1, DustShine);
-        Bind(At(m_dust, "uVolume"), 0, GL_TEXTURE_3D, m_clouds);
-        Bind(At(m_dust, "uSkip"), 1, GL_TEXTURE_3D, m_clusterSkip);
+        glUniform4f(At(m_dust, "uAtlas"), baked::ClusterHalf, 1.0f / baked::ClusterAtlas[0], 1.0f / baked::ClusterAtlas[1], 1.0f / baked::ClusterAtlas[2]);
+        Bind(At(m_dust, "uInd"), 0, GL_TEXTURE_3D, m_clusterInd);
+        Bind(At(m_dust, "uBricks"), 1, GL_TEXTURE_3D, m_clusterBricks);
       }
       Quad();
-      glActiveTexture(GL_TEXTURE2);
-      glBindTexture(GL_TEXTURE_3D, 0);
       glActiveTexture(GL_TEXTURE1);
       glBindTexture(GL_TEXTURE_3D, 0);
       glActiveTexture(GL_TEXTURE0);
@@ -909,27 +906,30 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
       const float fovDiag = std::atan(std::sqrt(tanX * tanX + tanY * tanY));
       if (holeDot > 0.72f && m_skyMeshIndices > 0)
       {
-        const Vec3 ref = std::fabs(toHole.z) < 0.9f ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
-        const Vec3 hx = Unit(Cross(ref, toHole)), hy = Cross(toHole, hx);
         const float maxLook = std::min(Pi - 0.04f, std::acos(holeDot) + fovDiag + 0.12f);
-        const float logFirst = std::log(m_first);
-        const float logMeshSpan = std::log(std::max(maxLook - m_shadow, 2.0f * m_first)) - logFirst;
-        glUseProgram(m_skyMesh);
-        glUniformMatrix3fv(At(m_skyMesh, "uView"), 1, GL_FALSE, view);
-        vec3(m_skyMesh, "uHole", toHole);
-        vec3(m_skyMesh, "uHoleX", hx);
-        vec3(m_skyMesh, "uHoleY", hy);
-        glUniform4f(At(m_skyMesh, "uFrame"), static_cast<float>(m_camera.radius), static_cast<float>(m_camera.beta),
-                    static_cast<float>(m_camera.w), static_cast<float>(m_camera.gamma));
-        glUniform4f(At(m_skyMesh, "uLens"), m_shadow, logFirst, 1.0f / (std::log(Pi - m_shadow) - logFirst), logMeshSpan);
-        glUniform2f(At(m_skyMesh, "uGain"), baked::SkyMax * frame.sky, frame.fade);
-        Bind(At(m_skyMesh, "uSky"), 0, GL_TEXTURE_CUBE_MAP, m_cube);
-        Bind(At(m_skyMesh, "uBend"), 1, GL_TEXTURE_2D, m_bend);
-        glBindBuffer(GL_ARRAY_BUFFER, m_skyMeshVbo);
-        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_skyMeshIbo);
-        glDrawElements(GL_TRIANGLES, m_skyMeshIndices, GL_UNSIGNED_SHORT, nullptr);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+        if (m_shadow < maxLook)
+        {
+          const Vec3 ref = std::fabs(toHole.z) < 0.9f ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
+          const Vec3 hx = Unit(Cross(ref, toHole)), hy = Cross(toHole, hx);
+          const float logFirst = std::log(m_first);
+          const float logMeshSpan = std::log(std::max(maxLook - m_shadow, 2.0f * m_first)) - logFirst;
+          glUseProgram(m_skyMesh);
+          glUniformMatrix3fv(At(m_skyMesh, "uView"), 1, GL_FALSE, view);
+          vec3(m_skyMesh, "uHole", toHole);
+          vec3(m_skyMesh, "uHoleX", hx);
+          vec3(m_skyMesh, "uHoleY", hy);
+          glUniform4f(At(m_skyMesh, "uFrame"), static_cast<float>(m_camera.radius), static_cast<float>(m_camera.beta),
+                      static_cast<float>(m_camera.w), static_cast<float>(m_camera.gamma));
+          glUniform4f(At(m_skyMesh, "uLens"), m_shadow, logFirst, 1.0f / (std::log(Pi - m_shadow) - logFirst), logMeshSpan);
+          glUniform2f(At(m_skyMesh, "uGain"), baked::SkyMax * frame.sky, frame.fade);
+          Bind(At(m_skyMesh, "uSky"), 0, GL_TEXTURE_CUBE_MAP, m_cube);
+          Bind(At(m_skyMesh, "uBend"), 1, GL_TEXTURE_2D, m_bend);
+          glBindBuffer(GL_ARRAY_BUFFER, m_skyMeshVbo);
+          glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+          glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_skyMeshIbo);
+          glDrawElements(GL_TRIANGLES, m_skyMeshIndices, GL_UNSIGNED_SHORT, nullptr);
+          glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+        }
       }
       else
       {

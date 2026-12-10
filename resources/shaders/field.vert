@@ -30,7 +30,8 @@ void main()
     vec4 lens = mix(texelFetch(uImages, ivec2(index, 0), 0), texelFetch(uImages, ivec2(next, 0), 0), at - float(index));
     vec2 energy = mix(texelFetch(uImages, ivec2(index, 1), 0).xy, texelFetch(uImages, ivec2(next, 1), 0).xy, at - float(index));
     vec2 image = mix(lens.xy, lens.zw, uPass.x);
-    d = cos(image.x) * uHole + (1.0 - 2.0 * uPass.x) * sin(image.x) * normalize(across);
+    vec3 dir = across / max(length(across), 1e-9);
+    d = cos(image.x) * uHole + (1.0 - 2.0 * uPass.x) * sin(image.x) * dir;
     gain = image.y;
     light = shifted(light, mix(energy.x, energy.y, uPass.x));
   }

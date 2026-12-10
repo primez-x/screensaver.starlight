@@ -51,15 +51,23 @@ RING_IN, RING_OUT = 1.20, 2.36         # ends of the ring profile in planet radi
 RING_DEPTH = 256                       # samples of the ring depth in Baked.h, for the light of the star behind the rings
 MOON = (1024, 512)                     # surface map of a moon
 CLOUDS = 128                           # samples per edge of the tiling cloud noise
-NEBULA = 128                           # samples per edge of the gas column of the nebula
-NEBULA_HALF = 1.08                     # half size of the column cube in nebula radii
+BRICK_GRID = 32                        # 32^3 sparse brick indirection grid (256^3 logical voxels)
+BRICK_SIZE = 8                         # logical voxels per brick edge
+BRICK_PAD = 9                          # vertex-centered padded voxels per brick edge (seamless trilinear)
+NEBULA_HALF = 1.08                     # half size of the nebula cube in nebula radii
 NEBULA_STAR = (0.05, -0.02, 0.06)      # place of the star group in nebula radii
 NEBULA_SEED = 0.0                      # offset into the cloud noise
-COLUMN_MAX = 1.0                       # gas column of column texel 255, on a square-root scale
-SKIP_SIZE = 64                         # samples per edge of the conservative empty-space skip maps
+NEBULA_POWER = 1.0                     # ultraviolet power of the star group
+NEBULA_PALETTE = ((1.0, 0.15, 0.20), (0.08, 0.72, 0.70), (1.0, 0.22, 0.10))  # H, O, fronts
+NEBULA_SHINE = (0.35, 0.50, 1.0)       # reflected starlight tint
+NEBULA_EXT_MAX = 5.4                   # upper bound on linear dust extinction per unit length
+NEBULA_SCALE_BIAS = 160.0              # log2 scale bias: scale = exp2((code - 160) / 16)
+NEBULA_SCALE_STEP = 16.0
+NEBULA_SLOTS = (16, 16, 12)            # atlas brick grid (AX, AY, AZ): 3,072 slots for 2,841 occupied bricks
 CLUSTER_HALF = 1.0                     # half size of the cluster dust cube in cluster radii
 CLUSTER_FIBRES = 0.93                  # strength of the fibre stretch along the cluster dust filaments
 CLUSTER_SEED = 0.37                    # offset into the cloud noise for the cluster dust
+CLUSTER_SLOTS = (20, 20, 19)           # atlas brick grid (AX, AY, AZ): 7,600 slots for 7,407 occupied bricks
 SUPERGIANT = (88.7929, 7.4071)         # ICRS place on the sky of the red supergiant that the flight visits (Betelgeuse)
 # The star cluster that the flight visits, the Pleiades: place on the sky, distance in parsecs, the window on the sky in
 # degrees and the parallax range in milliarcseconds that select the members of the catalogue.
@@ -555,93 +563,213 @@ def nebula_density(volume, p):
     return np.clip(d, 0, 1.5) * (1 + 2.6 * clump) * hollow * (1 - smoothstep(.95, 1.05, r))
 
 
-def _dilate3(mask, steps=1):
-    out = mask.copy()
-    for _ in range(steps):
-        nxt = out.copy()
-        for axis in (0, 1, 2):
-            a, b = [slice(None)] * 3, [slice(None)] * 3
-            a[axis], b[axis] = slice(1, None), slice(None, -1)
-            nxt[tuple(a)] |= out[tuple(b)]
-            nxt[tuple(b)] |= out[tuple(a)]
-        out = nxt
-    return out
+def _brick_edt(occ):
+    """Exact 3-pass separable box-to-box Euclidean distance skip map on BRICK_GRID^3.
 
-
-def _skip_map(fine_occ):
-    """Exact 3-pass separable Euclidean distance skip map on SKIP_SIZE^3 from a fine boolean occupancy grid.
-
-    0 = occupied cell (must evaluate density); 1 = empty cell adjacent to cloud (skip density, step +1);
-    2..255 = empty cell with guaranteed safe skip distance ((v - 1) / 254) * (2 * half_size).
+    For an empty cell bi, stores floor(dist_cells / BRICK_GRID * 255) where dist_cells is the exact
+    minimum distance between unit cube [bi, bi+1]^3 and any occupied unit cube [bj, bj+1]^3.
+    Guaranteed never to overshoot into an occupied brick.
     """
-    n = fine_occ.shape[0]
-    assert n % SKIP_SIZE == 0
-    block = n // SKIP_SIZE
-    occ = fine_occ.reshape(SKIP_SIZE, block, SKIP_SIZE, block, SKIP_SIZE, block).any(axis=(1, 3, 5))
-    inf = 100000
-    dist = np.where(occ, 0, inf).astype(np.int32)
-    idx = np.arange(SKIP_SIZE, dtype=np.int32)
-    sq = (idx[:, None] - idx[None, :]) ** 2
-    # 3 separable exact 1D passes on 64^3 (exact squared Euclidean distance to nearest occupied cell).
+    idx = np.arange(BRICK_GRID, dtype=np.int32)
+    gap = np.maximum(np.abs(idx[:, None] - idx[None, :]) - 1, 0)
+    sq = gap * gap
+    dist = np.where(occ, 0, 100000).astype(np.int32)
     dist = (dist[:, :, :, None] + sq[None, None, :, :]).min(axis=2)
     dist = (dist[:, :, None, :] + sq[None, :, :, None]).min(axis=1)
     dist = (dist[:, None, :, :] + sq[:, :, None, None]).min(axis=0)
-    safe_cells = np.sqrt(dist.astype(np.float64)) - 1.733
-    encoded = np.where(safe_cells <= 0.0, 1, np.clip(1 + np.floor(safe_cells / SKIP_SIZE * 254.0), 1, 255)).astype(np.uint8)
-    encoded[occ] = 0
-    return encoded
+    return np.clip(np.floor(np.sqrt(dist.astype(np.float64)) / BRICK_GRID * 255.0), 0, 255).astype(np.uint8)
 
 
-def nebula_assets(volume):
-    """Baked gas column (NEBULA^3 R8, masked to the dilated occupancy shell) and SKIP_SIZE^3 conservative skip map."""
-    span = ((np.arange(NEBULA, dtype=np.float32) + .5) / NEBULA * 2 - 1) * NEBULA_HALF
+def _nebula_slice(volume, span, z_val):
+    """Evaluate exact nebula emission (rgb) and extinction (a) on one 257x257 Z slice."""
+    n = len(span)
+    y, x = np.meshgrid(span, span, indexing="ij")
+    p = np.stack([x.ravel(), y.ravel(), np.full(x.size, z_val, np.float32)], -1)
+    r = np.linalg.norm(p * np.array((1.0, 1.18, 1.08), np.float32), axis=1)
+    out = np.zeros((p.shape[0], 4), np.float32)
+    m0 = r < 1.05
+    if not m0.any():
+        return out.reshape(n, n, 4)
+    idx0 = np.nonzero(m0)[0]
+    p0 = p[idx0]
+    r0 = r[idx0]
+    q0 = p0 + NEBULA_SEED
+    q = q0 + 0.95 * (sample3(volume, q0 * 0.19) - 0.5)
+    n_coarse = 0.56 * sample3(volume, q * 0.43)[:, 0] + 0.28 * sample3(volume, q * 1.19 + 0.37)[:, 1]
+    body = 1.0 - smoothstep(0.30, 1.0, r0)
+    lumpy = r0 * (1.0 + 0.9 * (sample3(volume, q0 * 0.27 + 0.19)[:, 1] - 0.5))
+    d_base = (n_coarse - 0.5) * 5.2 + body * 1.5 - 0.95 - 2.4 * smoothstep(0.50, 0.95, lumpy) - 3.0 * smoothstep(0.80, 1.0, r0)
+    m1 = d_base > -1.04
+    if not m1.any():
+        return out.reshape(n, n, 4)
+    idx1 = idx0[m1]
+    p1, r1, q01, q1, nc1, db1 = p0[m1], r0[m1], q0[m1], q[m1], n_coarse[m1], d_base[m1]
+    small = sample3(volume, q1 * 3.3 + 0.11)
+    crease = 1.0 - np.abs(2.0 * small[:, 1] - 1.0)
+    nf1 = 0.12 * small[:, 2] + 0.07 * (crease - 0.6)
+    m2 = (db1 + 5.2 * (nf1 + 0.05)) > 0.0
+    if not m2.any():
+        return out.reshape(n, n, 4)
+    idx2 = idx1[m2]
+    p2, r2, q02, q2, nc2, db2, nf12 = p1[m2], r1[m2], q01[m2], q1[m2], nc1[m2], db1[m2], nf1[m2]
+    nf = nf12 + 0.05 * sample3(volume, q2 * 8.9 + 0.53)[:, 0]
+    raw_d = db2 + 5.2 * nf
+    m3 = raw_d > 0.0
+    if not m3.any():
+        return out.reshape(n, n, 4)
+    idx3 = idx2[m3]
+    p3, r3, q03, shape3, raw3 = p2[m3], r2[m3], q02[m3], nc2[m3] + nf[m3] - 0.5, raw_d[m3]
     star = np.array(NEBULA_STAR, np.float32)
-    # Mark every fine voxel where positive nebula gas is possible (d_base > -1.08 and r < 1.05), then dilate by 2
-    # voxels so neither sub-voxel high-frequency creases nor GL_LINEAR column corners ever miss an active voxel.
-    env = np.zeros((NEBULA, NEBULA, NEBULA), dtype=bool)
-    for iz, z in enumerate(span):
-        y, x = np.meshgrid(span, span, indexing="ij")
-        p = np.stack([x.ravel(), y.ravel(), np.full(x.size, z, np.float32)], -1)
-        q = p + NEBULA_SEED
-        q2 = q + .95 * (sample3(volume, q * .19) - .5)
-        n_coarse = .56 * sample3(volume, q2 * .43)[:, 0] + .28 * sample3(volume, q2 * 1.19 + .37)[:, 1]
-        r = np.linalg.norm(p * np.array((1.0, 1.18, 1.08), np.float32), axis=1)
-        body = 1.0 - smoothstep(.30, 1.0, r)
-        lumpy = r * (1.0 + .9 * (sample3(volume, q * .27 + .19)[:, 1] - .5))
-        d_base = (n_coarse - .5) * 5.2 + body * 1.5 - .95 - 2.4 * smoothstep(.50, .95, lumpy) - 3.0 * smoothstep(.80, 1.0, r)
-        env[iz] = ((d_base > -1.08) & (r < 1.05)).reshape(NEBULA, NEBULA)
-    shell = _dilate3(env, steps=2)
-    col = np.zeros((NEBULA, NEBULA, NEBULA), np.float32)
-    for iz, z in enumerate(span):
-        mask = shell[iz]
-        if not mask.any():
-            continue
-        iy, ix = np.nonzero(mask)
-        p = np.stack([span[ix], span[iy], np.full(ix.size, z, np.float32)], -1)
-        to_star = star - p
-        acc = sum(nebula_density(volume, p + to_star * ((j + .5) / 5)) for j in range(5))
-        col[iz, iy, ix] = acc * np.linalg.norm(to_star, axis=1) / 5
-    return coded(col / COLUMN_MAX), _skip_map(shell)
+    hollow = smoothstep(0.07, 0.40, np.linalg.norm((p3 - star) * np.array((1.0, 0.8, 1.0), np.float32), axis=1) + 0.25 * shape3)
+    m4 = hollow > 0.0
+    if not m4.any():
+        return out.reshape(n, n, 4)
+    idx4 = idx3[m4]
+    p4, r4, q04, raw4, hol4 = p3[m4], r3[m4], q03[m4], raw3[m4], hollow[m4]
+    clump = smoothstep(0.52, 0.66, sample3(volume, q04 * 0.33 + 0.71)[:, 2])
+    gas = np.minimum(raw4, 1.5) * (1.0 + 2.6 * clump) * hol4 * (1.0 - smoothstep(0.95, 1.05, r4))
+    m5 = gas > 0.001
+    if not m5.any():
+        return out.reshape(n, n, 4)
+    idx5 = idx4[m5]
+    p5, gas5 = p4[m5], gas[m5]
+    to_star = star - p5
+    range2 = np.sum(to_star * to_star, axis=1)
+    col = sum(nebula_density(volume, p5 + to_star * ((j + 0.5) / 5.0)) for j in range(5)) * np.sqrt(range2) / 5.0
+    uv = NEBULA_POWER / (range2 + 0.02) * np.exp(-7.0 * col)
+    ionised = smoothstep(0.12, 0.9, uv)
+    hard = smoothstep(1.6, 7.0, uv)
+    sq = np.minimum(gas5 * gas5, 2.5)
+    h_col, o_col, f_col = (np.array(c, np.float32) for c in NEBULA_PALETTE)
+    shine = np.array(NEBULA_SHINE, np.float32)
+    glow = (sq * ionised)[:, None] * h_col + (sq * hard * 0.9)[:, None] * o_col + (sq * 9.6 * ionised * (1.0 - ionised))[:, None] * f_col
+    vis = NEBULA_POWER / (range2 + 0.05) * np.exp(-3.0 * col)
+    glow += (0.05 * gas5 * vis)[:, None] * shine
+    ext = gas5 * (1.0 - 0.8 * ionised)
+    out[idx5, :3] = glow
+    out[idx5, 3] = ext
+    return out.reshape(n, n, 4)
 
 
-def cluster_skip(volume):
-    """Conservative SKIP_SIZE^3 empty-space distance map for cluster dust (zero missed sub-voxel filaments)."""
-    n = NEBULA
-    span = ((np.arange(n, dtype=np.float32) + .5) / n * 2 - 1) * CLUSTER_HALF
+def nebula_bricks(volume):
+    """Bake sparse 256^3 emission+extinction brick atlas (9^3-padded RGBA8) and 32^3 EDT indirection map."""
+    nv = BRICK_GRID * BRICK_SIZE + 1
+    span = np.linspace(-NEBULA_HALF, NEBULA_HALF, nv, dtype=np.float32)
+    ax_n, ay_n, az_n = NEBULA_SLOTS
+    atlas = np.zeros((az_n * BRICK_PAD, ay_n * BRICK_PAD, ax_n * BRICK_PAD, 4), np.uint8)
+    ind = np.zeros((BRICK_GRID, BRICK_GRID, BRICK_GRID, 4), np.uint8)
+    occ = np.zeros((BRICK_GRID, BRICK_GRID, BRICK_GRID), dtype=bool)
+    slab = np.zeros((BRICK_PAD, nv, nv, 4), np.float32)
+    slab[0] = _nebula_slice(volume, span, span[0])
+    count, peak_glow, peak_ext = 0, 0.0, 0.0
+    for bz in range(BRICK_GRID):
+        for k in range(1, BRICK_PAD):
+            slab[k] = _nebula_slice(volume, span, span[bz * BRICK_SIZE + k])
+        for by in range(BRICK_GRID):
+            y0 = by * BRICK_SIZE
+            for bx in range(BRICK_GRID):
+                x0 = bx * BRICK_SIZE
+                blk = slab[:, y0:y0 + BRICK_PAD, x0:x0 + BRICK_PAD, :]
+                gmax = float(blk[..., :3].max())
+                emax = float(blk[..., 3].max())
+                if gmax <= 0.0 and emax <= 0.0:
+                    continue
+                if gmax > peak_glow:
+                    peak_glow = gmax
+                if emax > peak_ext:
+                    peak_ext = emax
+                code = int(np.clip(math.ceil(math.log2(gmax) * NEBULA_SCALE_STEP + NEBULA_SCALE_BIAS), 1, 255)) if gmax > 0.0 else 1
+                scale = 2.0 ** ((code - NEBULA_SCALE_BIAS) / NEBULA_SCALE_STEP)
+                q_rgb = np.clip(np.round(blk[..., :3] / scale * 255.0), 0, 255).astype(np.uint8)
+                q_a = np.clip(np.round(blk[..., 3] / NEBULA_EXT_MAX * 255.0), 0, 255).astype(np.uint8)
+                if q_rgb.max() == 0 and q_a.max() == 0:
+                    continue
+                assert count < ax_n * ay_n * az_n, f"nebula brick overflow: {count} >= {ax_n * ay_n * az_n}"
+                az, rem = divmod(count, ax_n * ay_n)
+                ay, ax = divmod(rem, ax_n)
+                atlas[az * BRICK_PAD:(az + 1) * BRICK_PAD, ay * BRICK_PAD:(ay + 1) * BRICK_PAD, ax * BRICK_PAD:(ax + 1) * BRICK_PAD, :3] = q_rgb
+                atlas[az * BRICK_PAD:(az + 1) * BRICK_PAD, ay * BRICK_PAD:(ay + 1) * BRICK_PAD, ax * BRICK_PAD:(ax + 1) * BRICK_PAD, 3] = q_a
+                ind[bz, by, bx] = (ax, ay, az, code)
+                occ[bz, by, bx] = True
+                count += 1
+        slab[0] = slab[BRICK_PAD - 1]
+    edt = _brick_edt(occ)
+    ind[~occ, 0] = edt[~occ]
+    print(f"nebula bricks: {count}/{ax_n * ay_n * az_n} occupied ({count / 32768 * 100:.1f}%), peak_glow={peak_glow:.3f}, peak_ext={peak_ext:.3f}")
+    return ind, atlas
+
+
+def _cluster_slice(volume, span, along, z_val):
+    """Evaluate exact cluster dust density on one 257x257 Z slice."""
+    n = len(span)
+    y, x = np.meshgrid(span, span, indexing="ij")
+    p = np.stack([x.ravel(), y.ravel(), np.full(x.size, z_val, np.float32)], -1)
+    r = np.linalg.norm(p, axis=1)
+    out = np.zeros(p.shape[0], np.uint8)
+    m0 = r < 1.0
+    if not m0.any():
+        return out.reshape(n, n)
+    idx0 = np.nonzero(m0)[0]
+    p0, r0 = p[idx0], r[idx0]
+    q = p0 + CLUSTER_SEED
+    q = q + 0.5 * (sample3(volume, q * 0.23) - 0.5)
+    squeezed = q - along[None, :] * ((q @ along)[:, None] * CLUSTER_FIBRES)
+    sheets = sample3(volume, squeezed * 0.9)[:, 0]
+    c_base = (sheets - 0.51) * 5.0 - 2.4 * smoothstep(0.45, 1.0, r0)
+    m1 = c_base > -0.88
+    if not m1.any():
+        return out.reshape(n, n)
+    idx1 = idx0[m1]
+    sq1, cb1 = squeezed[m1], c_base[m1]
+    fibres = 1.0 - np.abs(2.0 * sample3(volume, sq1 * 3.1 + 0.31)[:, 1] - 1.0)
+    d1 = cb1 + (fibres - 0.70) * 1.9
+    m2 = d1 > -0.299
+    if not m2.any():
+        return out.reshape(n, n)
+    idx2 = idx1[m2]
+    sq2, d12 = sq1[m2], d1[m2]
+    fine = sample3(volume, sq2 * 9.7 + 0.7)[:, 2]
+    gas = np.clip(d12 + (fine - 0.5) * 0.6, 0.0, 1.0)
+    gas = np.where(gas > 0.001, gas, 0.0)
+    out[idx2] = np.clip(np.round(gas * 255.0), 0, 255).astype(np.uint8)
+    return out.reshape(n, n)
+
+
+def cluster_bricks(volume):
+    """Bake sparse 256^3 cluster dust density brick atlas (9^3-padded R8) and 32^3 EDT indirection map."""
+    nv = BRICK_GRID * BRICK_SIZE + 1
+    span = np.linspace(-CLUSTER_HALF, CLUSTER_HALF, nv, dtype=np.float32)
     along = np.array((0.8, 0.5, 0.33), np.float32)
     along /= np.linalg.norm(along)
-    env = np.zeros((n, n, n), dtype=bool)
-    for iz, z in enumerate(span):
-        y, x = np.meshgrid(span, span, indexing="ij")
-        p = np.stack([x.ravel(), y.ravel(), np.full(x.size, z, np.float32)], -1)
-        q = p + CLUSTER_SEED
-        q = q + .5 * (sample3(volume, q * .23) - .5)
-        squeezed = q - along[None, :] * ((q @ along)[:, None] * CLUSTER_FIBRES)
-        sheets = sample3(volume, squeezed * .9)[:, 0]
-        r = np.linalg.norm(p, axis=1)
-        c_base = (sheets - .51) * 5.0 - 2.4 * smoothstep(.45, 1.0, r)
-        env[iz] = ((c_base > -0.92) & (r < 1.0)).reshape(n, n)
-    return _skip_map(_dilate3(env, steps=2))
+    ax_n, ay_n, az_n = CLUSTER_SLOTS
+    atlas = np.zeros((az_n * BRICK_PAD, ay_n * BRICK_PAD, ax_n * BRICK_PAD), np.uint8)
+    ind = np.zeros((BRICK_GRID, BRICK_GRID, BRICK_GRID, 4), np.uint8)
+    occ = np.zeros((BRICK_GRID, BRICK_GRID, BRICK_GRID), dtype=bool)
+    slab = np.zeros((BRICK_PAD, nv, nv), np.uint8)
+    slab[0] = _cluster_slice(volume, span, along, span[0])
+    count = 0
+    for bz in range(BRICK_GRID):
+        for k in range(1, BRICK_PAD):
+            slab[k] = _cluster_slice(volume, span, along, span[bz * BRICK_SIZE + k])
+        for by in range(BRICK_GRID):
+            y0 = by * BRICK_SIZE
+            for bx in range(BRICK_GRID):
+                x0 = bx * BRICK_SIZE
+                blk = slab[:, y0:y0 + BRICK_PAD, x0:x0 + BRICK_PAD]
+                if blk.max() == 0:
+                    continue
+                assert count < ax_n * ay_n * az_n, f"cluster brick overflow: {count} >= {ax_n * ay_n * az_n}"
+                az, rem = divmod(count, ax_n * ay_n)
+                ay, ax = divmod(rem, ax_n)
+                atlas[az * BRICK_PAD:(az + 1) * BRICK_PAD, ay * BRICK_PAD:(ay + 1) * BRICK_PAD, ax * BRICK_PAD:(ax + 1) * BRICK_PAD] = blk
+                ind[bz, by, bx] = (ax, ay, az, 255)
+                occ[bz, by, bx] = True
+                count += 1
+        slab[0] = slab[BRICK_PAD - 1]
+    edt = _brick_edt(occ)
+    ind[~occ, 0] = edt[~occ]
+    print(f"cluster bricks: {count}/{ax_n * ay_n * az_n} occupied ({count / 32768 * 100:.1f}%)")
+    return ind, atlas
 
 
 # ------------------------------------------------------------------ clock glyphs
@@ -730,11 +858,13 @@ inline constexpr float PlanetPolar = {PLANET_POLAR:.3f}f, RingInner = {RING_IN:.
 // the centre of the galaxy lies above the Sun), the width of the picture in kiloparsecs. The count of far galaxies.
 inline constexpr int GalaxyMap = {GALAXY_MAP}, FarGalaxies = {FAR_GALAXIES};
 inline constexpr float GalaxySun[2] = {{{GALAXY_SUN[0]}f, {GALAXY_SUN[1]}f}}, GalaxyWidth = {GALAXY_WIDTH}f;
-inline constexpr int CloudSize = {CLOUDS}, NebulaSize = {NEBULA}, SkipSize = {SKIP_SIZE};
-// The nebula and cluster dust: half sizes, star group, cloud offsets, and gas column scale.
+inline constexpr int CloudSize = {CLOUDS}, BrickGrid = {BRICK_GRID}, BrickSize = {BRICK_SIZE}, BrickPad = {BRICK_PAD};
+// Sparse 256^3 brick atlases for nebula (RGBA8) and cluster dust (R8), with 32^3 EDT indirection maps.
+inline constexpr int NebulaAtlas[3] = {{{NEBULA_SLOTS[0] * BRICK_PAD}, {NEBULA_SLOTS[1] * BRICK_PAD}, {NEBULA_SLOTS[2] * BRICK_PAD}}};
+inline constexpr int ClusterAtlas[3] = {{{CLUSTER_SLOTS[0] * BRICK_PAD}, {CLUSTER_SLOTS[1] * BRICK_PAD}, {CLUSTER_SLOTS[2] * BRICK_PAD}}};
 inline constexpr float NebulaHalf = {NEBULA_HALF:.2f}f, NebulaStar[3] = {{{NEBULA_STAR[0]:.2f}f, {NEBULA_STAR[1]:.2f}f, {NEBULA_STAR[2]:.2f}f}};
-inline constexpr float NebulaSeed = {NEBULA_SEED:.1f}f, ColumnMax = {COLUMN_MAX:.1f}f, ClusterHalf = {CLUSTER_HALF:.1f}f;
-inline constexpr float ClusterFibres = {CLUSTER_FIBRES:.2f}f, ClusterSeed = {CLUSTER_SEED:.2f}f;
+inline constexpr float NebulaExtMax = {NEBULA_EXT_MAX:.2f}f, NebulaScaleBias = {NEBULA_SCALE_BIAS:.1f}f, NebulaScaleStep = {NEBULA_SCALE_STEP:.1f}f;
+inline constexpr float ClusterHalf = {CLUSTER_HALF:.1f}f;
 // Optical depth of the rings in even steps from RingInner to RingOuter.
 inline constexpr float RingDepth[{RING_DEPTH}] = {{
 {depth_rows}
@@ -782,11 +912,15 @@ def main():
         vol_u8 = np.clip(np.round(volume * 255), 0, 255).astype(np.uint8)
         vol_f = vol_u8.astype(np.float32) / 255.0
         write("clouds.bin", (CLOUDS, CLOUDS, 3), vol_u8, paeth_shape=(CLOUDS * CLOUDS, CLOUDS, 3))
-        # Bake exact masked nebula gas column (R8) and conservative 64^3 empty-space skip maps for nebula and cluster.
-        neb_col, neb_skip = nebula_assets(vol_f)
-        write("nebula.bin", (NEBULA, NEBULA, 1), neb_col, paeth_shape=(NEBULA * NEBULA, NEBULA, 1))
-        write("nebula_skip.bin", (SKIP_SIZE, SKIP_SIZE, 1), neb_skip)
-        write("cluster_skip.bin", (SKIP_SIZE, SKIP_SIZE, 1), cluster_skip(vol_f))
+        # Bake sparse 256^3 brick atlases (9^3-padded seamless trilinear bricks) + 32^3 box-to-box EDT indirection maps.
+        neb_ind, neb_atlas = nebula_bricks(vol_f)
+        nw, nh, nd = NEBULA_SLOTS[0] * BRICK_PAD, NEBULA_SLOTS[1] * BRICK_PAD, NEBULA_SLOTS[2] * BRICK_PAD
+        write("nebula_ind.bin", (BRICK_GRID, BRICK_GRID, 4), neb_ind)
+        write("nebula_bricks.bin", (nw, nh * nd, 4), neb_atlas, paeth_shape=(nd * nh, nw, 4))
+        clu_ind, clu_atlas = cluster_bricks(vol_f)
+        cw, ch, cd = CLUSTER_SLOTS[0] * BRICK_PAD, CLUSTER_SLOTS[1] * BRICK_PAD, CLUSTER_SLOTS[2] * BRICK_PAD
+        write("cluster_ind.bin", (BRICK_GRID, BRICK_GRID, 4), clu_ind)
+        write("cluster_bricks.bin", (cw, ch * cd, 1), clu_atlas, paeth_shape=(cd * ch, cw, 1))
     if wanted("galaxy"):
         top = Image.open(args.data / "milkyway_top.jpg").convert("RGB").resize((GALAXY_MAP, GALAXY_MAP), Image.LANCZOS)
         write("galaxy.bin", (GALAXY_MAP, GALAXY_MAP, 3), np.asarray(top), paeth_shape=(GALAXY_MAP, GALAXY_MAP, 3))
