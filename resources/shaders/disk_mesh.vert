@@ -1,20 +1,18 @@
 #version 300 es
-// Polar annulus vertex shader for Pass 4b (smooth k=0 interior accretion disk, early-stencil NOTEQUAL 1).
-// Evaluates atan2, sin/cos, arriving(), and samplePhase() once per mesh vertex (12k vertices) instead of
-// per pixel (730k pixels), with log-biased radial spacing near the shadow edge for smooth vPh interpolation.
+// Polar annulus vertex shader for Pass 4b-1 (wide smooth k=1 interior, uBandMode=1) and Pass 4b-2 (k=0 interior, uBandMode=0).
+// Pre-scales vPh.z for uGeo lookup and pre-combines vKin = (path.x * turnSign, 1 / path.y) to cut fragment varyings and divisions.
 layout(location = 0) in vec2 aGrid;    // x: azimuth fraction 0..1, y: radial fraction 0..1
 uniform mat3 uView;
 uniform vec3 uHole, uHoleX, uHoleY;    // uHoleX aligned with p0 = -uDiskX so az wraps only at aGrid.x = 0 / 1
 uniform vec3 uDiskX, uDiskY, uDiskN;
 uniform highp sampler2D uPhase;
-uniform highp sampler2D uBounds;       // 128 x 1 per-azimuth unpadded look bounds: (min0, max0, min12, max12)
+uniform highp sampler2D uBounds;       // 128 x 2: row 0 = (k0_lo, k0_hi, k1w_lo, k1w_hi)
 uniform vec4 uRows;                    // shadow angle, widest look angle, ln(first), 1 / ln(spanR / first)
-uniform vec4 uMeshCfg;                 // unused, maxVisibleLook, seamAzStart, seamAzEnd
+uniform vec4 uMeshCfg;                 // uBandMode (>0.5 for k1-wide), maxVisibleLook, seamAzStart, seamAzEnd
 out vec4 vPh;
 out float vFirst;
 out float vAz;
-out vec2 vPath;
-out float vTurn;
+out mediump vec2 vKin;                 // momentum (path.x * turnSign), invEnergyGain (negative when path.x < 0)
 const float PI = 3.14159265;
 const float TAU = 6.28318531;
 const float PHASE_FIRST = 1e-7;
@@ -56,7 +54,9 @@ void main()
   int b0 = min(int(bf), 126);
   vec4 ba = texelFetch(uBounds, ivec2(b0, 0), 0);
   vec4 bb = texelFetch(uBounds, ivec2(b0 + 1, 0), 0);
-  vec4 bnd = (ba.y >= ba.x && bb.y >= bb.x) ? mix(ba, bb, bf - float(b0)) : (ba.y >= ba.x ? ba : bb);
+  vec2 ra = uMeshCfg.x > 0.5 ? ba.zw : ba.xy;
+  vec2 rb = uMeshCfg.x > 0.5 ? bb.zw : bb.xy;
+  vec2 bnd = (ra.y >= ra.x && rb.y >= rb.x) ? mix(ra, rb, bf - float(b0)) : (ra.y >= ra.x ? ra : rb);
   float lo = clamp(bnd.x, 0.0, uMeshCfg.y);
   float hi = clamp(bnd.y, 0.0, uMeshCfg.y);
   if (bnd.y < bnd.x || hi <= lo)
@@ -64,13 +64,12 @@ void main()
     vPh = vec4(0.0, 0.0, -1.0, 0.0);
     vFirst = first;
     vAz = 0.0;
-    vPath = vec2(-1.0, 1.0);
-    vTurn = 0.0;
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    vKin = vec2(0.0, -1.0);
+    float c0 = cos(uRows.x), s0 = sin(uRows.x);
+    vec3 clip0 = uView * (c0 * uHole + s0 * e);
+    gl_Position = vec4(clip0.xy, 0.0, clip0.z);
     return;
   }
-  // Smooth asinh radial spacing centered at uRows.x matches uPhase log curvature outside the shadow
-  // and stays continuous across columns when foreground lo crosses uRows.x (eliminates sheared-column seams).
   float sLo = asinh((lo - uRows.x) * 64.0);
   float sHi = asinh((hi - uRows.x) * 64.0);
   float look = uRows.x + sinh(mix(sLo, sHi, aGrid.y)) * (1.0 / 64.0);
@@ -80,11 +79,14 @@ void main()
   float az0 = atan(dot(p0, uDiskY), dot(p0, uDiskX)) / TAU + 0.5;
   if (aGrid.x < 1e-4) az0 = uMeshCfg.z;
   else if (aGrid.x > 1.0 - 1e-4) az0 = uMeshCfg.w;
-  vPh = samplePhase(look);
+  vec4 ph = samplePhase(look);
+  if (ph.z >= 0.0) ph.z = ph.z * (255.0 / 256.0) + (0.5 / 256.0);
+  vPh = ph;
   vFirst = first;
   vAz = az0;
-  vPath = arriving(c, s);
-  vTurn = dot(cross(e, uHole), uDiskN);
+  vec2 path = arriving(c, s);
+  float turnSign = dot(cross(e, uHole), uDiskN);
+  vKin = vec2(path.x * turnSign, path.x >= 0.0 ? (1.0 / max(path.y, 1e-4)) : -1.0);
   vec3 clip = uView * d;
   gl_Position = vec4(clip.xy, 0.0, clip.z);
 }

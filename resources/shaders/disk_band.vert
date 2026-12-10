@@ -1,19 +1,19 @@
 #version 300 es
 // Projects two tight polar bands around uHole into lens_disk.frag (Pass 4a, writes stencil = 1):
-// band 0 = k=1,2 photon rings + shadow rim, band 1 = k=0 inner ISCO edge (spanning neighbor bin slope).
-// Outer k=0 edge fades C1-smoothly to zero in Pass 4b disk_mesh.frag and needs no exact band.
+// band 0 = k=2 photon ring + sharp k=1 inner edge (or full k=1,2 when k=1 is thin),
+// band 1 = k=0 inner ISCO edge (spanning neighbor bin slope). Passes vBand so Band 1 skips k=1,2.
 layout(location = 0) in vec3 aBand;    // x: azimuth 0..1, y: 0 or 1 across band width, z: band id (0 or 1)
 uniform mat3 uView;                    // rows: right / tanX, up / tanY, forward
 uniform vec3 uHole, uHoleX, uHoleY;
 uniform vec3 uDiskN;
-uniform highp sampler2D uBounds;       // 128 x 2: row 0 = dilated mesh bounds, row 1 = raw per-bin (min0, max0, min12, max12)
-uniform vec3 uBandPad;                 // pad for k12 band, pad for k0 inner edge band, max visible look angle
+uniform highp sampler2D uBounds;       // 128 x 2: row 0 = dilated (k0, k1-wide), row 1 = raw (k0, thin-band0)
+uniform vec3 uBandPad;                 // pad for band 0, pad for k0 inner edge band, max visible look angle
 out vec2 vNdc;
 const float PI = 3.14159265;
 const float TAU = 6.28318531;
 void main()
 {
-  vNdc = vec2(0.0);
+  vNdc = vec2(aBand.z, 0.0);
   float phi = aBand.x * TAU;
   vec3 e = cos(phi) * uHoleX + sin(phi) * uHoleY;
   float ny = dot(uHole, uDiskN), nx = dot(e, uDiskN);

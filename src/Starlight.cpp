@@ -92,6 +92,7 @@ public:
       const std::string format = kodi::GetRegion("time");
       m_day = format.find('H') != std::string::npos;
       m_padded = format.find("HH") != std::string::npos || format.find("hh") != std::string::npos;
+      m_renderer.SetCacheDir(kodi::addon::GetUserPath("shader-cache/"));
       if (!m_renderer.Init(kodi::addon::GetAddonPath("resources/data/"))) return Fail(m_renderer.Error());
       m_epoch = m_last = Clock::now();
     }

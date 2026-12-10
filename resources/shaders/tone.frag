@@ -1,13 +1,14 @@
 #version 300 es
 precision mediump float;
 // Scene light to the screen: combined glow of bright light, exposure curve, display curve and dither.
-// Exposure and OLED cutoff stay FP32; display curve polynomial and dither blend run in FP16 on Mali-G52.
+// uTone = (exposure, 0, 1 for the light meter).
 uniform highp sampler2D uScene;
 uniform sampler2D uGlow;
-uniform highp vec3 uTone;              // exposure, unused, 1 for the light meter
+uniform highp vec3 uTone;
 in highp vec2 vUv;
 out vec4 fragment;
 // STARLIGHT_COMMON
+const highp float LOG2E = 1.44269504;
 void main()
 {
   highp vec3 light = texture(uScene, vUv).rgb + texture(uGlow, vUv).rgb;
@@ -18,7 +19,7 @@ void main()
     fragment = uTone.z > 0.5 ? vec4(0.0) : vec4(0.0, 0.0, 0.0, 1.0);
     return;
   }
-  highp vec3 shown = 1.0 - exp(-scaled);
+  highp vec3 shown = 1.0 - exp2(-min(scaled, vec3(16.0)) * LOG2E);
   if (uTone.z > 0.5)
   {
     // The largest channel, as the burn-in figures count light. Light below half a display step shows as black.
@@ -26,5 +27,7 @@ void main()
     fragment = vec4(level * step(0.5 / 255.0 / 12.92, level));
   }
   else
+  {
     fragment = vec4(finish(display(vec3(shown))), 1.0);
+  }
 }

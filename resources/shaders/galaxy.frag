@@ -18,6 +18,7 @@ in vec2 vNdc;
 out vec4 fragment;
 const float INV_SIGMA_Z = 10.1015254;          // 1 / sqrt(0.0098)
 const float HALF_SQRT_PI_SIGMA = 0.08773207;   // sqrt(0.0098 * pi) / 2
+const float LOG2E = 1.44269504;
 // sRGB-to-linear with exact linear toe below 0.04045 (zero pow(), mediump on Mali-G52).
 mediump vec3 srgbToLinear(mediump vec3 s)
 {
@@ -60,7 +61,7 @@ float layerHeight(vec2 xy)
 {
   vec2 fromCentre = xy - vec2(8.0, 0.0);
   float d2 = dot(fromCentre, fromCentre);
-  return d2 < 90.0 ? uLook.z * (1.0 + 3.2 * exp(-d2 * (1.0 / 7.0))) : uLook.z;
+  return d2 < 90.0 ? uLook.z * (1.0 + 3.2 * exp2(-d2 * (LOG2E / 7.0))) : uLook.z;
 }
 // Face-on light of the disk at map coordinate `uv` inside [0, 1]^2.
 mediump vec3 sampleMapUv(vec2 uv, float span)
@@ -151,9 +152,9 @@ void main()
         if (abs(z) < 0.42)
         {
           float inside = 1.0 - u * u;
-          mediump float dust = exp(float(-z * z * (1.0 / 0.0098))) * (0.07 / 0.175) * (0.25 + 2.2 * max(colour.b, colour.g))
+          mediump float dust = exp2(float(-z * z * (LOG2E / 0.0098))) * (0.07 / 0.175) * (0.25 + 2.2 * max(colour.b, colour.g))
                                / float(max(inside / (2.0 * height), 1e-4));
-          throughA *= exp((dustScale * dust) * vec3(0.7, 1.0, 1.4));
+          throughA *= exp2((dustScale * LOG2E * dust) * vec3(0.7, 1.0, 1.4));
         }
       }
     }
@@ -205,7 +206,7 @@ void main()
         mediump vec3 colour = sampleMapUv(uv, max(t * uDetail.y, halfStepXy));
         if (xh < 6.5)
         {
-          mediump float ex = exp(float(-xh));
+          mediump float ex = exp2(float(-xh * LOG2E));
           mediump float layer = 2.0 * ex / (1.0 + ex * ex);
           mediump float stars = layer * layer / float(2.0 * height);
           light += through * colour * (stars * strideGain);
@@ -213,8 +214,8 @@ void main()
         // In the flat branch stars cancels out of dustShare * stars identically inside |z| < 0.42 kpc.
         if (az < 0.42)
         {
-          mediump float dust = exp(float(-az * az * (1.0 / 0.0098))) * (0.07 / 0.175) * (0.25 + 2.2 * max(colour.b, colour.g));
-          through *= exp((strideDust * dust) * vec3(0.7, 1.0, 1.4));
+          mediump float dust = exp2(float(-az * az * (LOG2E / 0.0098))) * (0.07 / 0.175) * (0.25 + 2.2 * max(colour.b, colour.g));
+          through *= exp2((strideDust * LOG2E * dust) * vec3(0.7, 1.0, 1.4));
           if (through.r < 0.004) break;
         }
       }

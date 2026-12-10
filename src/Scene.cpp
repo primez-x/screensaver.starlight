@@ -141,7 +141,7 @@ Capture CaptureAt(int event)
   return capture;
 }
 
-Story StoryAt(double seconds, const Settings& settings)
+Story StoryImpl(double seconds, const Settings& settings, bool withBodies)
 {
   Story story;
   if (!settings.ambient) return story;
@@ -153,58 +153,61 @@ Story StoryAt(double seconds, const Settings& settings)
   // Seconds since an event that starts at `start`, on the cycle.
   const auto since = [t](double start) { const double d = t - start; return static_cast<float>(d < 0 ? d + CycleSeconds : d); };
 
-  // ---- Orbiting stars (S-stars) and the planet of the first star.
-  story.count = FixedBodies;
-  for (int star = 0; star < StarCount; ++star)
+  if (withBodies)
   {
-    const std::array<float, 3>& c = Stars[star].colour;
-    story.bodies[star] = {StarAt(star, t), Vec3{c[0], c[1], c[2]} * (settings.deep ? Stars[star].peak : 0), 0};
-  }
-  const float planetTurn = static_cast<float>(t / 9.0 - std::floor(t / 9.0)) * 2 * Pi;
-  story.bodies[3] = {story.bodies[0].position + InDisk(2.4f, -planetTurn), Vec3{0.45f, 0.62f, 1.0f} * (settings.deep ? 1.1f : 0), 0};
-
-  // ---- The third star is torn apart, feeds the disk, and a new star arrives later in the cycle.
-  // One clock for the whole sequence, so no frame falls between two stages.
-  const float torn = since(DisruptionStart), arriving = torn - static_cast<float>(std::fmod(ArrivalStart - DisruptionStart + CycleSeconds, CycleSeconds));
-  const Vec3 tornFrom = StarAt(2, DisruptionStart);
-  const Vec3 tornAxis = Unit(Cross(tornFrom, StarAt(2, DisruptionStart + 1) - tornFrom));
-  const Vec3 starColour = story.bodies[2].light * (1 / Stars[2].peak);
-  if (arriving < 0)
-  {
-    const float progress = torn / static_cast<float>(DisruptionSeconds);
-    Body& star = story.bodies[2];
-    star.position = torn < StreamSeconds ? Infall(tornFrom, tornAxis, 6.4f, 2.6f, std::min(progress, 0.62f)) : StarAt(2, ArrivalStart) + FarAway;
-    star.light = star.light * (1 - Smooth(0.3f, 0.55f, progress));
-    if (settings.deep && torn < StreamSeconds)
-      for (int j = 0; j < Debris; ++j)
-      {
-        // Debris ahead of and behind the star's centre: the tide stretches the star along the path.
-        const float lag = ((j + 0.5f) / (Debris / 2) - 1) * 0.17f * Smooth(0.3f, 0.7f, progress);
-        const float at = progress + lag;
-        const float glow = Smooth(0.3f, 0.5f, progress) * std::sqrt(std::max(1 - at, 0.0f)) * (1 - Smooth(0.96f, 1.0f, at));
-        const float heat = Smooth(0.5f, 0.95f, at);
-        add(Infall(tornFrom, tornAxis, 6.4f, 2.6f, at), (starColour * (1 - heat) + Vec3{1, 1, 1} * heat) * (90.0f / Debris * glow), 1.3f);
-      }
-  }
-  else if (arriving < 90)
-  {
-    const float u = arriving / 90;
-    story.bodies[2].position = story.bodies[2].position + FarAway * ((1 - u) * (1 - u));
-    story.bodies[2].light = story.bodies[2].light * Smooth(0.0f, 0.15f, u);
-  }
-
-  // ---- A gas cloud falls in and winds into the disk.
-  const float cloud = since(CloudStart) / 200;
-  if (settings.deep && cloud < 1.25f)
-  {
-    const Vec3 from = InDisk(72, 2.2f), axis = Unit(Normal * std::cos(0.45f) + Cross(from, Normal) * (std::sin(0.45f) / 72));
-    const Vec3 tint{settings.accent2[0], settings.accent2[1], settings.accent2[2]};
-    for (int j = 0; j < Puffs; ++j)
+    // ---- Orbiting stars (S-stars) and the planet of the first star.
+    story.count = FixedBodies;
+    for (int star = 0; star < StarCount; ++star)
     {
-      const float at = cloud + ((j + Hash(j, 21)) / (Puffs / 2) - 1) * (0.03f + 0.2f * Smooth(0.1f, 0.8f, cloud));
-      const float glow = Smooth(0.0f, 0.06f, at) * (1 - Smooth(0.9f, 1.0f, at));
-      add(Infall(from, axis, 9 + 14 * Hash(j, 22), 1.4f, at) + Normal * ((Hash(j, 23) - 0.5f) * 6 * (1 - at)),
-          (tint * 0.6f + Vec3{0.4f, 0.4f, 0.4f}) * (3.2f / Puffs * glow), 10.0f);
+      const std::array<float, 3>& c = Stars[star].colour;
+      story.bodies[star] = {StarAt(star, t), Vec3{c[0], c[1], c[2]} * (settings.deep ? Stars[star].peak : 0), 0};
+    }
+    const float planetTurn = static_cast<float>(t / 9.0 - std::floor(t / 9.0)) * 2 * Pi;
+    story.bodies[3] = {story.bodies[0].position + InDisk(2.4f, -planetTurn), Vec3{0.45f, 0.62f, 1.0f} * (settings.deep ? 1.1f : 0), 0};
+
+    // ---- The third star is torn apart, feeds the disk, and a new star arrives later in the cycle.
+    // One clock for the whole sequence, so no frame falls between two stages.
+    const float torn = since(DisruptionStart), arriving = torn - static_cast<float>(std::fmod(ArrivalStart - DisruptionStart + CycleSeconds, CycleSeconds));
+    const Vec3 tornFrom = StarAt(2, DisruptionStart);
+    const Vec3 tornAxis = Unit(Cross(tornFrom, StarAt(2, DisruptionStart + 1) - tornFrom));
+    const Vec3 starColour = story.bodies[2].light * (1 / Stars[2].peak);
+    if (arriving < 0)
+    {
+      const float progress = torn / static_cast<float>(DisruptionSeconds);
+      Body& star = story.bodies[2];
+      star.position = torn < StreamSeconds ? Infall(tornFrom, tornAxis, 6.4f, 2.6f, std::min(progress, 0.62f)) : StarAt(2, ArrivalStart) + FarAway;
+      star.light = star.light * (1 - Smooth(0.3f, 0.55f, progress));
+      if (settings.deep && torn < StreamSeconds)
+        for (int j = 0; j < Debris; ++j)
+        {
+          // Debris ahead of and behind the star's centre: the tide stretches the star along the path.
+          const float lag = ((j + 0.5f) / (Debris / 2) - 1) * 0.17f * Smooth(0.3f, 0.7f, progress);
+          const float at = progress + lag;
+          const float glow = Smooth(0.3f, 0.5f, progress) * std::sqrt(std::max(1 - at, 0.0f)) * (1 - Smooth(0.96f, 1.0f, at));
+          const float heat = Smooth(0.5f, 0.95f, at);
+          add(Infall(tornFrom, tornAxis, 6.4f, 2.6f, at), (starColour * (1 - heat) + Vec3{1, 1, 1} * heat) * (90.0f / Debris * glow), 1.3f);
+        }
+    }
+    else if (arriving < 90)
+    {
+      const float u = arriving / 90;
+      story.bodies[2].position = story.bodies[2].position + FarAway * ((1 - u) * (1 - u));
+      story.bodies[2].light = story.bodies[2].light * Smooth(0.0f, 0.15f, u);
+    }
+
+    // ---- A gas cloud falls in and winds into the disk.
+    const float cloud = since(CloudStart) / 200;
+    if (settings.deep && cloud < 1.25f)
+    {
+      const Vec3 from = InDisk(72, 2.2f), axis = Unit(Normal * std::cos(0.45f) + Cross(from, Normal) * (std::sin(0.45f) / 72));
+      const Vec3 tint{settings.accent2[0], settings.accent2[1], settings.accent2[2]};
+      for (int j = 0; j < Puffs; ++j)
+      {
+        const float at = cloud + ((j + Hash(j, 21)) / (Puffs / 2) - 1) * (0.03f + 0.2f * Smooth(0.1f, 0.8f, cloud));
+        const float glow = Smooth(0.0f, 0.06f, at) * (1 - Smooth(0.9f, 1.0f, at));
+        add(Infall(from, axis, 9 + 14 * Hash(j, 22), 1.4f, at) + Normal * ((Hash(j, 23) - 0.5f) * 6 * (1 - at)),
+            (tint * 0.6f + Vec3{0.4f, 0.4f, 0.4f}) * (3.2f / Puffs * glow), 10.0f);
+      }
     }
   }
 
@@ -219,9 +222,13 @@ Story StoryAt(double seconds, const Settings& settings)
     if (!settings.deep && (event >= SingleCaptures || event % 2)) continue;
     const Capture capture = CaptureAt(event);
     const float age = since(capture.start), progress = age / capture.seconds;
+    const float impact = age - capture.seconds;
+    const bool needTrail = withBodies && progress < 1.1f;
+    const bool needImpact = impact >= 0 && impact < 120;
+    if (!needTrail && !needImpact) continue;
     const Vec3 from = InDisk(78, capture.azimuth);
     const Vec3 axis = Unit(Normal * std::cos(capture.tilt) + Cross(from, Normal) * (std::sin(capture.tilt) / 78));
-    if (progress < 1.1f)
+    if (needTrail)
       for (int j = 0; j <= Trail; ++j)
       {
         // The body, then a trail that covers 25 steps of 0.0042 behind the body.
@@ -231,8 +238,7 @@ Story StoryAt(double seconds, const Settings& settings)
         add(Infall(from, axis, capture.endRadius, capture.turns, at),
             Ice * ((j ? 1.1f * trail * trail * 25 / Trail : 9.0f) * Smooth(0.0f, 0.08f, at)), j ? 0.7f : 0);
       }
-    const float impact = age - capture.seconds;
-    if (impact >= 0 && impact < 120)
+    if (needImpact)
     {
       const Vec3 end = Infall(from, axis, capture.endRadius, capture.turns, 1);
       const float azimuth = std::atan2(Dot(end, Near), Dot(end, Nodes)) - impact * DiskRate * std::pow(capture.endRadius, -1.5f);
@@ -259,6 +265,11 @@ Story StoryAt(double seconds, const Settings& settings)
     story.jetFront = burst * 2.2f;
   }
   return story;
+}
+
+Story StoryAt(double seconds, const Settings& settings)
+{
+  return StoryImpl(seconds, settings, true);
 }
 
 Vec3d MoonAt(int moon, double hour)
@@ -324,7 +335,8 @@ int PointsOf(const Story& story, const Vec3& camera, bool hovers, std::array<Poi
     const Body& body = story.bodies[i];
     const Vec3 away = body.position - camera;
     const float far = std::max(Length(away), 1e-3f), radius = Length(body.position);
-    float seen = radius < 10 ? std::pow(std::max(1 - 2 / radius, 0.0f), 2.0f) / 0.64f : 1;   // light fades toward the horizon
+    const float fadeH = radius < 10 ? std::max(1 - 2 / radius, 0.0f) : 1.0f;
+    float seen = radius < 10 ? (fadeH * fadeH) * (1.0f / 0.64f) : 1;   // light fades toward the horizon
     // The disk dims a body when the line of sight crosses the disk plane between camera and body.
     const float height = Dot(body.position, Normal);
     if (height * cameraHeight < 0)
@@ -593,16 +605,20 @@ Frame Scene::At(double seconds) const
   hole.flow[0].contrast = hole.flow[1].contrast = 1 / std::sqrt(w0 * w0 + w1 * w1);
   if (hole.disk > 0)
   {
-    const Story story = StoryAt(hour, m_settings);
+    const bool needBodies = pose.release == 0 && radius > BodyRange && radius < BodyFar;
+    const Story story = StoryImpl(hour, m_settings, needBodies);
     hole.spots = story.spots;
     hole.spotCount = story.spotCount;
     hole.activity = story.activity;
     // The jet burst draws along straight view rays, as the bodies do: the burst fades where the camera comes near.
     hole.jet = story.jet * Smooth(BodyRange, BodyRange + 6, radius);
     hole.jetFront = story.jetFront;
-    const Vec3 away = Narrow(pose.away);
-    frame.pointCount = PointsOf(story, Vec3{Dot(away, Disk().node), Dot(away, Disk().normal), Dot(away, Disk().side)} * radius, pose.release == 0,
-                                frame.points);
+    if (needBodies)
+    {
+      const Vec3 away = Narrow(pose.away);
+      frame.pointCount = PointsOf(story, Vec3{Dot(away, Disk().node), Dot(away, Disk().normal), Dot(away, Disk().side)} * radius, true,
+                                  frame.points);
+    }
   }
   if (hole.disk < 1)
   {

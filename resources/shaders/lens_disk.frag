@@ -23,6 +23,7 @@ uniform vec2 uInvSize;               // 2 / sceneWidth, 2 / sceneHeight (exact N
 in vec2 vNdc;
 out vec4 fragment;
 const float PI = 3.14159265;
+const float LOG2E = 1.44269504;
 const float PHASE_FIRST = 1e-7;
 const float GL4_X[4] = float[4](-0.86113631, -0.33998104, 0.33998104, 0.86113631);
 const float GL4_W[4] = float[4](0.17392742, 0.32607258, 0.32607258, 0.17392742);
@@ -103,9 +104,14 @@ mediump float gas(float u, float r, vec2 du, vec2 dv)
   mediump float n = 1.0 + (float(uDisk.z) * (a * a * float(uFlow0.z) + b * b * float(uFlow1.z)) - 1.0) * float(uFlow0.w);
   for (int i = 0; i < uSpots; ++i)
   {
-    float across = (fract(u - uSpot[i].x + 0.5) - 0.5) * 6.2831853 * uSpot[i].y;
     float along = r - uSpot[i].y;
-    n += float(uSpot[i].z) * exp(-float(min((across * across + along * along) * uSpot[i].w, 40.0)));
+    float d2a = along * along * uSpot[i].w;
+    if (d2a < 12.0)
+    {
+      float across = (fract(u - uSpot[i].x + 0.5) - 0.5) * 6.2831853 * uSpot[i].y;
+      float d2 = d2a + across * across * uSpot[i].w;
+      if (d2 < 12.0) n += float(uSpot[i].z) * exp2(-float(d2 * LOG2E));
+    }
   }
   return max(n, 0.0);
 }
@@ -239,7 +245,7 @@ vec3 evalCrossing(int order, float swept, float az, vec2 du, vec2 gradLook, floa
       }
     }
     if (covered <= 1e-6 || sPower <= 1e-12) return vec3(0.0, 0.0, 1.0);
-    float light = pow(sPower, 2.0 / 3.0);
+    float light = exp2(0.66666667 * log2(sPower));
     rad = clamp(sRad / sPower, uDisk.x, uDisk.y);
     float edge = 0.0;
     gasLight(rad, edge);
@@ -258,7 +264,7 @@ vec3 evalCrossing(int order, float swept, float az, vec2 du, vec2 gradLook, floa
   dv *= max(1.0, reach / max(length(dv), 1e-6));
   vec2 both = max(lev, vec2(0.0)) * (float(gas(az, rad, du, dv / (uDisk.y - uDisk.x))) * uDisk.w * uLevel.x);
   float shown = min(both.x * sqrt(both.x) * (1.0 / 1.4832397), 2.0 * both.y);
-  float lit = shown <= 1e-12 ? 0.0 : (shown <= 17.6 ? pow(shown * 1.4832397, 2.0 / 3.0) : 0.5 * shown);
+  float lit = shown <= 1e-12 ? 0.0 : (shown <= 17.6 ? exp2(0.66666667 * log2(shown * 1.4832397)) : 0.5 * shown);
   return vec3(cov, lit, clr);
 }
 void main()
@@ -298,9 +304,14 @@ void main()
   {
     if (lo > uRows.x + PHASE_FIRST && (hi - lo) <= 0.45 * (lo - uRows.x))
     {
-      interpMode = 2;
-      logLo = log(lo - uRows.x);
-      invLogW = 1.0 / max(log(max(hi - uRows.x, PHASE_FIRST)) - logLo, 1e-9);
+      if ((hi - lo) <= 0.04 * (lo - uRows.x))
+        interpMode = 1;
+      else
+      {
+        interpMode = 2;
+        logLo = log(lo - uRows.x);
+        invLogW = 1.0 / max(log(max(hi - uRows.x, PHASE_FIRST)) - logLo, 1e-9);
+      }
     }
     else if (hi < uRows.x - 1e-4)
       interpMode = 1;
