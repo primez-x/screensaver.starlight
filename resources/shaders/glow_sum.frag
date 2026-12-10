@@ -1,9 +1,9 @@
 #version 300 es
-precision highp float;
-// Combines the four glow pyramid levels at half scene resolution so tone.frag reads only two textures at full resolution.
+precision mediump float;
+// Combines the four glow pyramid levels at quarter scene resolution so tone.frag reads only two textures at full resolution.
 uniform sampler2D uGlow0, uGlow1, uGlow2, uGlow3;
 uniform vec4 uGlow;
-in vec2 vUv;
+in highp vec2 vUv;
 out vec4 fragment;
 void main()
 {

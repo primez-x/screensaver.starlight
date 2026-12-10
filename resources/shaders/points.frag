@@ -7,9 +7,10 @@ in highp float vPeak;
 out vec4 fragment;
 void main()
 {
-  // Telescope point spread: a sharp core and two faint halos. Skip halos guaranteed below display threshold even at 64x exposure.
+  // Telescope point spread: a sharp core and two faint halos. Discard sprite corners outside the point circle.
   vec2 q = (gl_PointCoord * 2.0 - 1.0) * vRadius;
   float r2 = dot(q, q);
+  if (r2 > vRadius * vRadius) discard;
   highp float spread = exp(-r2 * vInvCore);
   if (vPeak > 0.004) spread += 0.0018 * exp(-r2 * (1.0 / 9.68));
   if (vPeak > 0.25) spread += 3.1e-5 * exp(-r2 * (1.0 / 98.0));

@@ -40,24 +40,25 @@ void main()
     vec3 q = uSpin * n;
     // Convection: a web of dark lanes round bright cells, at two sizes that drift slowly.
     vec3 flow = vec3(0.0, uSurface.w, 0.0);
-    float large = texture(uVolume, q * uSurface.x * 0.37 + flow * 0.3 + 0.21).g;
+    mediump float large = texture(uVolume, q * uSurface.x * 0.37 + flow * 0.3 + 0.21).g;
     vec3 bent = q + 0.06 * (texture(uVolume, q * uSurface.x * 0.5 + 0.4).rgb - 0.5);
-    float cells = texture(uVolume, bent * uSurface.x + flow).r;
-    float small = texture(uVolume, bent * uSurface.x * 2.9 + flow * 1.7 + 0.63).b;
-    float lanes = smoothstep(0.0, uSurface.z, abs(cells - 0.5)) * (0.72 + 0.28 * smoothstep(0.0, uSurface.z * 0.8, abs(small - 0.5)));
-    float heat = clamp(0.5 + uSurface.y * (lanes - 0.62 + 1.6 * (large - 0.5)), 0.0, 1.0);
-    vec3 colour = mix(uCool, uHot, heat);
+    mediump float cells = texture(uVolume, bent * uSurface.x + flow).r;
+    mediump float small = texture(uVolume, bent * uSurface.x * 2.9 + flow * 1.7 + 0.63).b;
+    mediump float lanes = smoothstep(0.0, uSurface.z, abs(cells - 0.5)) * (0.72 + 0.28 * smoothstep(0.0, uSurface.z * 0.8, abs(small - 0.5)));
+    mediump float heat = clamp(0.5 + uSurface.y * (lanes - 0.62 + 1.6 * (large - 0.5)), 0.0, 1.0);
+    mediump vec3 colour = mix(uCool, uHot, heat);
     if (uMarks.x > 0.0)
     {
       // Dark spots in two belts round the equator.
-      float belt = exp(-pow((abs(q.y) - 0.33) / 0.16, 2.0));
-      float mark = texture(uVolume, q * 2.9 + 0.77).r + 0.05 * (small - 0.5);
-      float spot = uMarks.x * belt * smoothstep(0.715, 0.745, mark), dark = uMarks.x * belt * smoothstep(0.74, 0.765, mark);
+      mediump float beltD = (abs(q.y) - 0.33) * (1.0 / 0.16);
+      mediump float belt = exp(-(beltD * beltD));
+      mediump float mark = texture(uVolume, q * 2.9 + 0.77).r + 0.05 * (small - 0.5);
+      mediump float spot = uMarks.x * belt * smoothstep(0.715, 0.745, mark), dark = uMarks.x * belt * smoothstep(0.74, 0.765, mark);
       colour *= mix(vec3(1.0), vec3(0.55, 0.36, 0.2), spot) * (1.0 - 0.8 * dark);
     }
     // The limb is darker and redder: the view ends higher up in cooler gas.
-    float limb = 1.0 - uLimb.x * (1.0 - pow(max(m, 0.0), 0.55));
-    colour = mix(colour, uCool * 0.8, uLimb.y * pow(1.0 - m, 2.2)) * limb;
+    mediump float limb = 1.0 - uLimb.x * (1.0 - pow(max(m, 1e-4), 0.55));
+    colour = mix(colour, uCool * 0.8, uLimb.y * pow(max(1.0 - m, 1e-4), 2.2)) * limb;
     cover = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, miss);
     light = colour * cover;
   }

@@ -1,8 +1,8 @@
 #version 300 es
-precision highp float;
+precision mediump float;
 // Scales a small target up to the scene.
 uniform sampler2D uSource;
-in vec2 vUv;
+in highp vec2 vUv;
 out vec4 fragment;
 void main()
 {

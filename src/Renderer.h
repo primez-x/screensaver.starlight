@@ -40,23 +40,45 @@ private:
   bool Float(Target& target, int width, int height, bool mips, TargetFormat format = TargetFormat::Rgba16f);
   void Blur(float stepX, float stepY, float sigma, float level);
   void DrawClock(const Frame& frame, const Settings& settings, const ClockText& clock, bool blackSeam = false);
+  void UpdateClusterLight(const ClusterView& cluster);
+  void UpdateStarTiles(const Vec3& eye, bool deep);
   void Lens(const HoleView& hole);
   void Quad();
   bool m_ready = false;
   std::string m_error;
-  unsigned m_sky = 0, m_skyMesh = 0, m_skyPlain = 0, m_field = 0, m_fieldPlain = 0, m_points = 0, m_disk = 0, m_beam = 0, m_globe = 0, m_nebula = 0, m_dust = 0, m_copy = 0, m_down4 = 0, m_sun = 0, m_blur = 0, m_glowSum = 0, m_tone = 0, m_pack = 0;
-  unsigned m_glyph = 0, m_galaxy = 0;
+  unsigned m_sky = 0, m_skyMesh = 0, m_skyPlain = 0, m_field = 0, m_fieldPlain = 0, m_points = 0, m_diskBand = 0, m_diskMesh = 0, m_disk = 0, m_beam = 0, m_globe = 0, m_nebula = 0, m_dust = 0, m_copy = 0, m_down4 = 0, m_sun = 0, m_blur = 0, m_glowSum = 0, m_tone = 0, m_pack = 0;
+  unsigned m_glyph = 0, m_galaxy = 0, m_galaxyReproj = 0;
   std::map<std::pair<unsigned, std::string>, int> m_uniforms;
   int m_screen = 0;
-  Target m_scene, m_cloud[2], m_glow[4][2], m_down8, m_meter, m_packed;  // m_cloud: a cloud marches at half the size of the scene
-  unsigned m_quadBuffer = 0, m_skyMeshVbo = 0, m_skyMeshIbo = 0, m_starBuffer = 0, m_bodyBuffer = 0, m_textBuffer = 0, m_farBuffer = 0, m_reads[2] = {};
-  int m_skyMeshIndices = 0;
+  Target m_scene, m_cloud[2], m_gal[2], m_glow[4][2], m_down8, m_meter, m_packed;
+  struct GalPose { Vec3 eye{}, right{}, up{}, forward{}, gx{}, gy{}, gz{}; float tanX = 0, tanY = 0; };
+  GalPose m_galPose[2]{};
+  int m_galFront = 0, m_galStrip = 0, m_galStrips = 28;
+  bool m_galReady = false, m_galPrevValid = false;
+  Vec3 m_galPrevEye{}, m_galPrevFwd{}, m_galPrevUp{};
+  unsigned m_sceneStencil = 0;
+  bool m_hasStencil = false, m_depthStencil = false;
+  unsigned m_quadBuffer = 0, m_skyMeshVbo = 0, m_skyMeshIbo = 0, m_diskMeshVbo = 0, m_diskMeshIbo = 0, m_diskBandVbo = 0, m_diskBandIbo = 0, m_starBuffer = 0, m_bodyBuffer = 0, m_textBuffer = 0, m_farBuffer = 0, m_reads[2] = {};
+  int m_skyMeshIndices = 0, m_diskMeshIndices = 0, m_diskBandIndices = 0;
   std::string m_clockKey;
   int m_clockCounts[3] = {};
   int m_clockStarts[3] = {};
-  std::vector<float> m_bucketPeak;             // max peak10 per star bucket for CPU brightness and secondary cone culling
-  unsigned m_cube = 0, m_noise = 0, m_atlas = 0, m_bend = 0, m_images = 0, m_geo = 0, m_phase = 0, m_planetMap = 0, m_ringMap = 0, m_moonMap = 0;
-  unsigned m_clouds = 0, m_nebulaInd = 0, m_nebulaBricks = 0, m_clusterInd = 0, m_clusterBricks = 0;  // 3D noise and sparse 256^3 cloud brick atlases
+  static constexpr int StarGrid = 4, StarTileCount = 1 + 6 * StarGrid * StarGrid; // Tile 0: cluster + < 20 pc; Tiles 1..96: 6x4x4 angular sky grid
+  struct StarTile { int start = 0, count = 0; Vec3 dir{}; float halfAngle = 0, minDist = 12.0f, peakLight = 0; };
+  struct RawStar { float x, y, z, peak10; unsigned short r, g, b, pad; };
+  std::array<StarTile, StarTileCount> m_starTiles{};
+  std::vector<RawStar> m_starRaw;
+  std::vector<unsigned char> m_starQuiet;
+  std::vector<float> m_starApparent;           // cached descending apparent brightness per tile (1..54) for prefix culling
+  int m_supergiantRow = 0;
+  Vec3 m_starCacheEye{};
+  bool m_starCacheValid = false, m_starCacheDeep = true;
+  unsigned m_cube = 0, m_noise = 0, m_atlas = 0, m_bend = 0, m_images = 0, m_geo = 0, m_phase = 0, m_bounds = 0, m_planetMap = 0, m_ringMap = 0, m_moonMap = 0;
+  unsigned m_clouds = 0, m_nebulaInd = 0, m_nebulaBricks = 0, m_clusterInd = 0, m_clusterBricks = 0, m_clusterLight = 0;
+  std::array<Lamp, ClusterLamps> m_lightLamps{};
+  int m_lightLampCount = 0;
+  float m_lightMax = 1.0f;
+  std::array<float, 256> m_geoEtaMin{}, m_geoEtaMax{};
   unsigned m_map = 0;                        // top view of the galaxy
   // The light path tables in m_bend and m_images hold the camera state `m_camera`; m_phase holds disk phases lazily.
   // `m_tableRadius`/`m_tableSpeed` and `m_phaseRadius`/`m_phaseSpeed` track the last uploaded camera state; 0 before first hole.
@@ -65,7 +87,7 @@ private:
   float m_shadow = 0, m_first = 0, m_widest = 0, m_phaseFirst = 1e-7;
   float m_widestK[3] = {3.14159265f, 3.14159265f, 3.14159265f};
   float m_maxPrimaryShift = 0, m_maxSecondaryAngle = 0;
-  std::vector<float> m_secGain;                // secondary image gain by source angle bin for per-bucket CPU culling
+  std::vector<float> m_priShift, m_priGain, m_secAngle, m_secGain; // exact per-bin deflection, gains, and secondary image angle
   float m_exposure = 1, m_mean = 0;
   unsigned m_frames = 0;           // frames drawn; the light meter value of a frame arrives two frames later
 };

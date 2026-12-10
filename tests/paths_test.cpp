@@ -13,13 +13,21 @@
 //  - the bend table is not monotonic, misses the flat-space limit far from the hole, or holds a NaN;
 //  - the orbit table carries wrong markers (escaped 0, lost 2), a wrong first column, or a NaN;
 //  - a star image lies inside the shadow or has a negative gain;
+//  - the camera phase table misses shadow/widest, holds a NaN, or encodes an invalid bCoord/invPhiScale;
+//  - the baked geodesic texture plus camera phase table disagrees with Orbit(camera) in the accretion disk band;
 //  - any value differs from the reference tools/paths.py (tests/paths_golden.h).
+#include "Baked.h"
 #include "Paths.h"
 #include "paths_golden.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <vector>
 using namespace starlight;
 namespace
 {
@@ -40,10 +48,93 @@ template <typename F> bool Throws(F call)
   try { call(); } catch (const std::invalid_argument&) { return true; }
   return false;
 }
+float DecodeHalf(uint16_t h)
+{
+  const uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16;
+  const uint32_t exp = (h >> 10) & 0x1Fu;
+  const uint32_t frac = h & 0x03FFu;
+  if (exp == 0)
+  {
+    const float value = frac ? std::ldexp(static_cast<float>(frac), -24) : 0.0f;
+    return (h & 0x8000u) ? -value : value;
+  }
+  const uint32_t bits = exp == 31 ? (sign | 0x7F800000u | (frac << 13)) : (sign | ((exp + 112u) << 23) | (frac << 13));
+  float out = 0.0f;
+  std::memcpy(&out, &bits, sizeof(out));
+  return out;
+}
+std::array<float, 4> SamplePhase(const PhaseTable& phases, double look)
+{
+  if (look >= phases.widest) return {0.0f, 0.0f, -1.0f, 0.0f};
+  const int halfN = phases.halfCount;
+  const double last = static_cast<double>(halfN - 1);
+  int base = 0;
+  double pos = 0.0;
+  if (look < phases.shadow)
+  {
+    const double t = 1.0 - std::sqrt(std::max(0.0, 1.0 - look / std::max(phases.shadow, 1e-12)));
+    pos = std::clamp(t, 0.0, 1.0) * last;
+  }
+  else
+  {
+    const double spanR = std::max(phases.widest - phases.shadow, 2.0 * phases.first);
+    const double logFirst = std::log(phases.first);
+    const double invLogSpan = 1.0 / (std::log(spanR) - logFirst);
+    const double off = std::max(look - phases.shadow, phases.first);
+    const double t = std::clamp((std::log(off) - logFirst) * invLogSpan, 0.0, 1.0);
+    base = halfN;
+    pos = t * last;
+  }
+  const int i0 = std::min(static_cast<int>(pos), halfN - 2);
+  const float f = static_cast<float>(pos - i0);
+  const float* a = &phases.data[static_cast<size_t>(base + i0) * 4];
+  const float* b = &phases.data[static_cast<size_t>(base + i0 + 1) * 4];
+  if (a[2] < 0.0f || b[2] < 0.0f)
+  {
+    const float* pick = f < 0.5f ? a : b;
+    return {pick[0], pick[1], pick[2], pick[3]};
+  }
+  return {a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]), a[2] + f * (b[2] - a[2]), a[3] + f * (b[3] - a[3])};
+}
+float SampleGeodesic(const std::vector<float>& geo, const std::array<float, 4>& ph, double swept)
+{
+  if (ph[2] < -1.5f) return 0.5f;
+  if (ph[2] < 0.0f) return 0.0f;
+  const double phi = ph[0] - std::fabs(ph[1] + swept);
+  if (phi <= 0.0) return 0.0f;
+  const double eta = std::clamp(phi * ph[3], 0.0, 1.0);
+  const double fx = std::clamp(static_cast<double>(ph[2]), 0.0, 1.0) * (baked::GeoWidth - 1);
+  const double fy = eta * (baked::GeoHeight - 1);
+  const int x0 = std::min(static_cast<int>(fx), baked::GeoWidth - 2);
+  const int y0 = std::min(static_cast<int>(fy), baked::GeoHeight - 2);
+  const float tx = static_cast<float>(fx - x0), ty = static_cast<float>(fy - y0);
+  const float u00 = geo[static_cast<size_t>(y0) * baked::GeoWidth + x0];
+  const float u10 = geo[static_cast<size_t>(y0) * baked::GeoWidth + x0 + 1];
+  const float u01 = geo[static_cast<size_t>(y0 + 1) * baked::GeoWidth + x0];
+  const float u11 = geo[static_cast<size_t>(y0 + 1) * baked::GeoWidth + x0 + 1];
+  const float row0 = u00 + tx * (u10 - u00);
+  const float row1 = u01 + tx * (u11 - u01);
+  return row0 + ty * (row1 - row0);
+}
 }
 
-int main()
+int main(int argc, char** argv)
 {
+  std::vector<float> geo;
+  if (argc > 1)
+  {
+    std::ifstream in(argv[1], std::ios::binary);
+    const size_t count = static_cast<size_t>(baked::GeoWidth) * baked::GeoHeight;
+    std::vector<uint16_t> raw(count);
+    in.read(reinterpret_cast<char*>(raw.data()), static_cast<std::streamsize>(count * sizeof(uint16_t)));
+    Check(in.good() && static_cast<size_t>(in.gcount()) == count * sizeof(uint16_t), "geodesic table file cannot be read");
+    geo.resize(count);
+    for (size_t i = 0; i < count; ++i)
+    {
+      geo[i] = DecodeHalf(raw[i]);
+      Check(std::isfinite(geo[i]) && geo[i] >= 0.0f && geo[i] <= 2.0f, "geodesic table holds a NaN or out-of-range sample");
+    }
+  }
   // Shadow: known values.
   Check(Near(Degrees(ShadowAngle(Hovering(3.0))), 90.0, 1e-9, 1e-6), "the shadow of a camera that hovers at the photon sphere is not half of the sky");
   Check(Degrees(ShadowAngle(Hovering(2.5))) > 100, "a hovering camera inside the photon sphere takes the outer branch");
@@ -137,6 +228,62 @@ int main()
       for (int k = 0; k < 4; ++k) same = same && Near(images[at * 4 + k], expect.images[i][k], 2e-4, 2e-5);
       for (int k = 0; k < 2; ++k) same = same && Near(images[(golden::ImageCount + at) * 4 + k], expect.images[i][4 + k], 2e-4, 2e-5);
       Check(same, "the star image table differs from the reference");
+    }
+    const PhaseTable phases = CameraPhases(camera, 256);
+    Check(Near(phases.shadow, expect.shadow, 1e-9), "the phase table holds a wrong shadow angle");
+    Check(Near(phases.widest, expect.widest, 1e-6), "the phase table holds a wrong widest look angle");
+    bool phaseValid = phases.data.size() == static_cast<size_t>(2 * phases.halfCount) * 4;
+    for (int i = 0; i < 2 * phases.halfCount && phaseValid; ++i)
+    {
+      const float* row = &phases.data[static_cast<size_t>(i) * 4];
+      const bool okFinite = std::isfinite(row[0]) && std::isfinite(row[1]) && std::isfinite(row[2]) && std::isfinite(row[3]);
+      const bool okMarker = row[2] == -2.0f || row[2] == -1.0f || (row[2] >= 0.0f && row[2] <= 1.0f && row[3] > 0.0f);
+      phaseValid = okFinite && okMarker;
+    }
+    Check(phaseValid, "the phase table holds a NaN or invalid bCoord/invPhiScale");
+    if (!geo.empty())
+    {
+      double worstForward = 0.0, worstAll = 0.0;
+      int checkedForward = 0, checkedAll = 0;
+      const double uMin = 1.0 / baked::DiskOuter;
+      const double uMax = 1.0 / baked::DiskInner;
+      for (int row = 0; row < orbit.rows; ++row)
+      {
+        const double s = 2.0 * (row * (1.0 / (orbit.rows - 1))) - 1.0;
+        const double alpha = std::clamp(orbit.shadow + s * s * s * (s < 0 ? orbit.shadow : orbit.widest - orbit.shadow), 0.0, Pi);
+        if (std::fabs(alpha - orbit.shadow) < 2e-3) continue;
+        const Arrival ray = Arriving(camera, alpha);
+        if (!ray.light || ray.impact > baked::GeoMaxB - 0.5) continue;
+        const std::array<float, 4> ph = SamplePhase(phases, alpha);
+        for (int col = 1; col < orbit.cols; ++col)
+        {
+          const float refU = orbit.u[static_cast<size_t>(row) * orbit.cols + col];
+          const double swept = orbit.span * (col * (1.0 / (orbit.cols - 1)));
+          if (swept > 2.5 * Pi) continue;
+          const float gotU = SampleGeodesic(geo, ph, swept);
+          if (refU >= uMin && refU <= uMax)
+          {
+            const double err = static_cast<double>(std::fabs(gotU - refU));
+            worstAll = std::max(worstAll, err);
+            ++checkedAll;
+            if (alpha <= 2.6)
+            {
+              worstForward = std::max(worstForward, err);
+              ++checkedForward;
+            }
+          }
+          else if (refU == 0.0f)
+          {
+            Check(gotU < 0.015f, "the geodesic lookup returns nonzero u for an escaped ray");
+          }
+          else if (refU == 2.0f)
+          {
+            Check(gotU < uMin || gotU > uMax, "the geodesic lookup places a lost ray inside the accretion disk band");
+          }
+        }
+      }
+      Check(checkedForward > 0 && worstForward < 1.5e-3, "the geodesic lookup disagrees with Orbit(camera) in the observable accretion disk band");
+      Check(checkedAll > 0 && worstAll < 1.0e-2, "the geodesic lookup disagrees with Orbit(camera) near the anti-hole pole");
     }
   }
   if (failures) std::cerr << failures << " checks failed\n";

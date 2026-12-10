@@ -18,12 +18,12 @@ in vec2 vNdc;
 out vec4 fragment;
 const float INV_SIGMA_Z = 10.1015254;          // 1 / sqrt(0.0098)
 const float HALF_SQRT_PI_SIGMA = 0.08773207;   // sqrt(0.0098 * pi) / 2
-// sRGB-to-linear with exact linear toe below 0.04045 (zero pow(), preserves faint outer disk and display-space mipmaps).
-vec3 srgbToLinear(vec3 s)
+// sRGB-to-linear with exact linear toe below 0.04045 (zero pow(), mediump on Mali-G52).
+mediump vec3 srgbToLinear(mediump vec3 s)
 {
-  vec3 t = max((s + 0.055) * (1.0 / 1.055), vec3(0.0));
-  vec3 sq = sqrt(t);
-  vec3 hi = (t * t) * (0.057288 + 1.169574 * sq - 0.315658 * t + 0.088976 * (sq * t));
+  mediump vec3 t = max((s + 0.055) * (1.0 / 1.055), vec3(0.0));
+  mediump vec3 sq = sqrt(t);
+  mediump vec3 hi = (t * t) * (0.057288 + 1.169574 * sq - 0.315658 * t + 0.088976 * (sq * t));
   return mix(s * (1.0 / 12.92), hi, step(vec3(0.04045), s));
 }
 // Abramowitz-Stegun 7.1.26 error function (max error 1.5e-7).
@@ -63,9 +63,9 @@ float layerHeight(vec2 xy)
   return d2 < 90.0 ? uLook.z * (1.0 + 3.2 * exp(-d2 * (1.0 / 7.0))) : uLook.z;
 }
 // Face-on light of the disk at map coordinate `uv` inside [0, 1]^2.
-vec3 sampleMapUv(vec2 uv, float span)
+mediump vec3 sampleMapUv(vec2 uv, float span)
 {
-  vec3 shown = textureLod(uMap, uv, log2(max(span * uMapPlace.w, 1.0))).rgb;
+  mediump vec3 shown = textureLod(uMap, uv, log2(max(span * uMapPlace.w, 1.0))).rgb;
   return srgbToLinear(shown);
 }
 // Ray-interval intersection with the [0, 1]^2 map rectangle in UV space.
@@ -106,7 +106,7 @@ void main()
   float xyLen = length(d.xy);
   // Steep rays use height levels, flat rays a march by distance; between, both blend.
   float byLevel = smoothstep(0.10, 0.24, steep);
-  vec3 lightA = vec3(0.0), throughA = vec3(1.0);
+  mediump vec3 lightA = vec3(0.0), throughA = vec3(1.0);
   if (byLevel > 0.0)
   {
     vec2 base = o.xy + d.xy * (-o.z / d.z);
@@ -124,7 +124,9 @@ void main()
     {
       float slant = 1.0 / steep;
       float invLevels = 1.0 / uDetail.x;
-      float piece = slant * invLevels;
+      mediump float piece = float(slant * invLevels);
+      mediump float pieceGain = piece * float(uLook.x);
+      mediump float dustScale = -float(uLook.y) * piece;
       float levels = uDetail.x;
       for (int ki = 0; ki < 64; ++ki)
       {
@@ -137,26 +139,26 @@ void main()
         if (t <= 0.0) continue;
         vec2 pxy = o.xy + d.xy * t;
         vec2 uv = vec2(uMapPlace.x - pxy.y * uMapPlace.z, uMapPlace.y - pxy.x * uMapPlace.z);
-        vec3 colour = vec3(0.0);
+        mediump vec3 colour = vec3(0.0);
         if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0))))
         {
           float inside = 1.0 - u * u;
           float apart = 2.0 * height * invLevels / max(inside, 0.002) * xyLen * slant;
           colour = sampleMapUv(uv, max(t * uDetail.y, 0.5 * apart));
-          lightA += throughA * colour * (piece * uLook.x);
+          lightA += throughA * colour * pieceGain;
         }
         // sech^2(atanh(u)) = 1 - u^2 avoids cosh(); dust vanishes for |z| > 0.42 kpc.
         if (abs(z) < 0.42)
         {
           float inside = 1.0 - u * u;
-          float dust = exp(-z * z * (1.0 / 0.0098)) * (0.07 / 0.175) * (0.25 + 2.2 * max(colour.b, colour.g))
-                       / max(inside / (2.0 * height), 1e-4);
-          throughA *= exp(-uLook.y * dust * piece * vec3(0.7, 1.0, 1.4));
+          mediump float dust = exp(float(-z * z * (1.0 / 0.0098))) * (0.07 / 0.175) * (0.25 + 2.2 * max(colour.b, colour.g))
+                               / float(max(inside / (2.0 * height), 1e-4));
+          throughA *= exp((dustScale * dust) * vec3(0.7, 1.0, 1.4));
         }
       }
     }
   }
-  vec3 light = vec3(0.0), through = vec3(1.0);
+  mediump vec3 light = vec3(0.0), through = vec3(1.0);
   if (byLevel < 1.0)
   {
     // The ray runs along the layer: tighten the vertical slab bound to the ray's closest approach to the bulge at (8, 0).
@@ -183,6 +185,8 @@ void main()
       // Scale step count to both horizontal chord length and vertical dust-lane slope, capped at uLook.w.
       float steps = clamp(ceil(max(chord * (1.0 / 0.32), chord * steep * (1.0 / 0.022))), 10.0, uLook.w);
       float stride = chord / steps;
+      mediump float strideGain = float(stride * uLook.x);
+      mediump float strideDust = -float(uLook.y * stride);
       float halfStepXy = 0.5 * stride * xyLen;
       vec2 uvStart = vec2(uMapPlace.x - o.y * uMapPlace.z, uMapPlace.y - o.x * uMapPlace.z);
       vec2 uvStep = vec2(-d.y * uMapPlace.z, -d.x * uMapPlace.z);
@@ -198,19 +202,19 @@ void main()
         // Skip map fetch completely where both star density (sech^2 < 9e-6) and dust (|z| >= 0.42) vanish.
         if (xh >= 6.5 && az >= 0.42) continue;
         vec2 uv = uvStart + uvStep * t;
-        vec3 colour = sampleMapUv(uv, max(t * uDetail.y, halfStepXy));
+        mediump vec3 colour = sampleMapUv(uv, max(t * uDetail.y, halfStepXy));
         if (xh < 6.5)
         {
-          float ex = exp(-xh);
-          float layer = 2.0 * ex / (1.0 + ex * ex);
-          float stars = layer * layer / (2.0 * height);
-          light += through * colour * (stars * stride * uLook.x);
+          mediump float ex = exp(float(-xh));
+          mediump float layer = 2.0 * ex / (1.0 + ex * ex);
+          mediump float stars = layer * layer / float(2.0 * height);
+          light += through * colour * (stars * strideGain);
         }
         // In the flat branch stars cancels out of dustShare * stars identically inside |z| < 0.42 kpc.
         if (az < 0.42)
         {
-          float dust = exp(-az * az * (1.0 / 0.0098)) * (0.07 / 0.175) * (0.25 + 2.2 * max(colour.b, colour.g));
-          through *= exp(-uLook.y * dust * stride * vec3(0.7, 1.0, 1.4));
+          mediump float dust = exp(float(-az * az * (1.0 / 0.0098))) * (0.07 / 0.175) * (0.25 + 2.2 * max(colour.b, colour.g));
+          through *= exp((strideDust * dust) * vec3(0.7, 1.0, 1.4));
           if (through.r < 0.004) break;
         }
       }
@@ -218,7 +222,7 @@ void main()
       if (through.r >= 0.004) through *= exteriorTransmit(o.z, d.z, mFar, far);
     }
   }
-  light = mix(light, lightA, byLevel);
-  through = mix(through, throughA, byLevel);
+  light = mix(light, lightA, float(byLevel));
+  through = mix(through, throughA, float(byLevel));
   fragment = vec4(light, 1.0 - through.g);
 }

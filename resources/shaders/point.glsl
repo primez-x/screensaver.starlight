@@ -3,6 +3,7 @@ uniform mat3 uView;                    // rows: right / tanX, up / tanY, forward
 uniform vec3 uHole;                    // unit direction to the hole
 uniform vec4 uPass;                    // 0 primary or 1 secondary image, gain, shadow angle, 1 if a hole bends the light
 uniform float uPixel;                  // target lines / 1080
+uniform float uSeen;                   // visibility cutoff in linear scene light (1.5e-4 / clamp(exposure * 2, 0.01, 1))
 out vec3 vLight;
 out float vRadius;
 out float vInvCore;
@@ -10,7 +11,7 @@ out float vPeak;
 // Places the point and sets the telescope point spread. `soft` is an extra blur radius in 1080p pixels.
 void place(vec3 d, vec3 light, float soft)
 {
-  const float seen = 1.5e-4;
+  float seen = max(uSeen, 1.5e-4);
   float peak = max(light.r, max(light.g, light.b));
   vec3 clip = uView * d;
   if (peak <= seen || clip.z <= 0.0 || abs(clip.x) > clip.z * 1.25 || abs(clip.y) > clip.z * 1.25)

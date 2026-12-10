@@ -20,8 +20,9 @@ vec3 skyLight(vec3 x)
   return x * (0.062185 + x * (0.236321 + x * (1.709825 - 1.231002 * x)));
 }
 // Ordered noise against banding; light below half a step stays exactly black for OLED panels.
+// Keep screen coordinate hash explicitly highp so mediump callers preserve smooth dithering at 1920x1080.
 vec3 finish(vec3 c)
 {
-  float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
-  return (c + noise / 255.0) * step(0.5 / 255.0, max(c.r, max(c.g, c.b)));
+  highp float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+  return (c + noise * (1.0 / 255.0)) * step(0.5 / 255.0, max(c.r, max(c.g, c.b)));
 }

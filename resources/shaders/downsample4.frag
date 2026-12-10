@@ -1,9 +1,9 @@
 #version 300 es
-precision highp float;
+precision mediump float;
 // Exact 4x4 box downsample in one pass (four hardware-bilinear 2x2 taps) from 1080p scene to 480x270.
 uniform sampler2D uSource;
-uniform vec2 uOffset;                  // 1 / sceneWidth, 1 / sceneHeight
-in vec2 vUv;
+uniform highp vec2 uOffset;            // 1 / sceneWidth, 1 / sceneHeight
+in highp vec2 vUv;
 out vec4 fragment;
 void main()
 {

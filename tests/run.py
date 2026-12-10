@@ -116,3 +116,6 @@ with tempfile.TemporaryDirectory(prefix="starlight-host-") as build:
                     "-DSTARLIGHT_BUILD_ADDON=OFF", "-DCMAKE_BUILD_TYPE=Release"], check=True)
     subprocess.run(["cmake", "--build", build, "-j2"], check=True)
     subprocess.run(["ctest", "--test-dir", build, "--output-on-failure"], check=True)
+    geo_raw = pathlib.Path(build) / "geodesic.raw"
+    geo_raw.write_bytes(unpacked["geodesic.bin"])
+    subprocess.run([str(pathlib.Path(build) / "paths_test"), str(geo_raw)], check=True)

@@ -21,7 +21,7 @@ double CarlsonRF(double x, double y, double z)
     z = 0.25 * (z + lam);
     const double ave = (x + y + z) / 3.0;
     const double dx = (ave - x) / ave, dy = (ave - y) / ave, dz = (ave - z) / ave;
-    if (std::max({std::fabs(dx), std::fabs(dy), std::fabs(dz)}) < 1e-4)
+    if (std::max({std::fabs(dx), std::fabs(dy), std::fabs(dz)}) < 1e-3)
     {
       const double e2 = dx * dy - dz * dz;
       const double e3 = dx * dy * dz;
@@ -113,15 +113,6 @@ void Step(double& u, double& v, double h)
 }
 // A smaller step deep in the hole, where the path equation is stiff.
 double StepFor(double radius, double h) { return std::min(h, 0.04 / std::sqrt(3 / radius + 1)); }
-// Linear interpolation of y(x) at `at`; x rises; values outside the range take the end value.
-double Interpolate(double at, const std::vector<double>& x, const std::vector<double>& y)
-{
-  if (at <= x.front()) return y.front();
-  if (at >= x.back()) return y.back();
-  const size_t high = std::upper_bound(x.begin(), x.end(), at) - x.begin();
-  const double t = (at - x[high - 1]) / (x[high] - x[high - 1]);
-  return y[high - 1] + t * (y[high] - y[high - 1]);
-}
 // Image angle of entry `index` of a bend table.
 double ImageAngle(double shadow, double first, int index, int count)
 {
@@ -198,7 +189,7 @@ double ShadowAngle(const CameraState& camera)
   else
     high = std::acos(-1 / camera.beta);
   const bool rising = f(high) > f(low);
-  for (int i = 0; i < 200; ++i)
+  for (int i = 0; i < 58; ++i)
   {
     const double middle = 0.5 * (low + high);
     if ((f(middle) > 0) == rising)
@@ -273,14 +264,39 @@ std::vector<float> StarImages(const BendTable& bend, int count)
   }
   const double cap = 60;
   std::vector<float> images(static_cast<size_t>(2) * count * 4, 0.0f);
+  // Linear monotone cursor scans replace 12,288 binary searches: target = +source rises, target = -source falls.
+  size_t hiPos = 1;
+  size_t hiNeg = kept > 1 ? static_cast<size_t>(kept - 1) : 0;
+  const auto sampleAt = [&](double target, size_t& cursor, bool rising, double& outAlpha, double& outGain, double& outSlope)
+  {
+    if (target <= beta.front())
+    {
+      outAlpha = alpha.front(), outGain = gain.front(), outSlope = slope.front();
+      return;
+    }
+    if (target >= beta.back())
+    {
+      outAlpha = alpha.back(), outGain = gain.back(), outSlope = slope.back();
+      return;
+    }
+    if (rising)
+      while (cursor + 1 < static_cast<size_t>(kept) && beta[cursor] <= target) ++cursor;
+    else
+      while (cursor > 1 && beta[cursor - 1] > target) --cursor;
+    const double t = (target - beta[cursor - 1]) / (beta[cursor] - beta[cursor - 1]);
+    outAlpha = alpha[cursor - 1] + t * (alpha[cursor] - alpha[cursor - 1]);
+    outGain = gain[cursor - 1] + t * (gain[cursor] - gain[cursor - 1]);
+    outSlope = slope[cursor - 1] + t * (slope[cursor] - slope[cursor - 1]);
+  };
   for (int i = 0; i < count; ++i)
   {
     const double t = i * (1.0 / (count - 1)), source = Pi * t * t;
+    const double sinSrc = std::max(std::sin(source), 1e-6);
     for (int second = 0; second < 2; ++second)
     {
-      const double target = second ? -source : source;
-      const double image = Interpolate(target, beta, alpha), energy = Interpolate(target, beta, gain);
-      const double area = std::fabs(std::sin(image) / std::max(std::sin(source), 1e-6) * Interpolate(target, beta, slope));
+      double image = 0.0, energy = 0.0, sl = 0.0;
+      sampleAt(second ? -source : source, second ? hiNeg : hiPos, second == 0, image, energy, sl);
+      const double area = std::fabs(std::sin(image) / sinSrc * sl);
       images[i * 4 + second * 2] = static_cast<float>(image);
       images[i * 4 + second * 2 + 1] = static_cast<float>(std::min(area * energy * energy * energy * energy, cap));
       images[(count + i) * 4 + second] = static_cast<float>(energy);

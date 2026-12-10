@@ -2,15 +2,14 @@
 precision mediump float;
 precision mediump sampler3D;
 // Sparse 256^3 brick-atlas cluster dust: 32^3 L2-resident indirection + exact box-to-box empty-space skip,
-// 9^3-padded R8 density bricks (single 3D fetch per active step) with live forward-scattering starlight.
+// 9^3-padded R8 density bricks, and a 32^3 RGBA8 pre-integrated directional irradiance field (full-rate 3D trilinear).
 uniform highp sampler3D uInd;          // 32^3 RGBA8: empty=(skipDist,0,0,0), occupied=(ax,ay,az,255)
 uniform sampler3D uBricks;             // packed 9^3-padded R8 density bricks
+uniform sampler3D uLight;              // 32^3 RGBA8: r=sqrt(sumA/uLook.y), gba=0.5+0.5*(dirSum/sumA)
 uniform highp mat3 uCamera;
 uniform highp vec2 uTan;
 uniform highp vec3 uEye;               // camera position from the cloud centre
-uniform highp vec4 uLamp[8];           // stars that light the dust: position, power
-uniform int uLamps;
-uniform highp vec4 uLook;              // light gain, unused, unused, march steps
+uniform highp vec4 uLook;              // light gain, uLight max sumA, unused, march steps
 uniform vec3 uShine;                   // colour of the reflected starlight
 uniform highp vec4 uAtlas;             // half-size H, 1/atlasW, 1/atlasH, 1/atlasD
 in highp vec2 vNdc;
@@ -36,7 +35,8 @@ void main()
   {
     if (i >= steps) break;
     highp vec3 p = o + d * (near + (i + jitter) * stride);
-    highp vec3 vf = clamp((p * 0.5 + 0.5) * 256.0, vec3(0.0), vec3(255.999));
+    highp vec3 uvw = p * 0.5 + 0.5;
+    highp vec3 vf = clamp(uvw * 256.0, vec3(0.0), vec3(255.999));
     ivec3 bi = ivec3(vf * 0.125);
     vec4 ind = texelFetch(uInd, bi, 0);
     if (ind.a == 0.0)
@@ -51,15 +51,12 @@ void main()
     float gas = textureLod(uBricks, uv, 0.0).r;
     if (gas > 0.001)
     {
-      highp float lit = 0.0;
-      for (int k = 0; k < uLamps; ++k)
-      {
-        highp vec3 away = p - uLamp[k].xyz;
-        highp float r2 = dot(away, away);
-        highp float cosA = max(dot(away, d), 0.0) * inversesqrt(max(r2, 1e-6));
-        highp float forward = 0.6 + 0.9 * (cosA * cosA * cosA);
-        lit += uLamp[k].w * forward / (r2 + 0.0012);
-      }
+      vec4 ir = textureLod(uLight, uvw, 0.0);
+      float i0 = (ir.r * ir.r) * float(uLook.y);
+      vec3 wv = ir.gba * 2.0 - 1.0;
+      float r = min(length(wv), 1.0);
+      float ca = max(dot(wv, vec3(d)), 0.0) / max(r, 1e-4);
+      float lit = i0 * (0.7125 + 0.9 * r * (ca * ca * ca - 0.125));
       lightAcc += through * (gas * lit);
       through *= exp(-1.2 * gas * stride);
     }
