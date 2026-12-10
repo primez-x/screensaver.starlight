@@ -46,6 +46,54 @@ constexpr float Pi = 3.14159265f;
 // Glow of bright light: four blurred copies of the scene. Target size divisor, blur sigma in 1080p pixels, weight.
 struct GlowLevel { int scale; float sigma, weight; };
 constexpr GlowLevel Glow[4] = {{2, 3.7f, 0.10f}, {4, 15.75f, 0.05f}, {16, 52.5f, 0.03f}, {32, 147.0f, 0.012f}};
+// Light of gas of unit brightness on a circular orbit at 1 / radius `u`, before the shift of the light: the flux of
+// a thin disk with soft edges. Keep equal to gasLight() in lens_disk.frag.
+double GasLight(double u)
+{
+  const double inner = baked::DiskInner, outer = baked::DiskOuter;
+  if (u < 1 / (outer + 1) || u > 1 / (inner - 0.5)) return 0;
+  const double r = 1 / u, held = std::max(r, inner);
+  const auto smooth = [](double low, double high, double x)
+  {
+    const double t = std::clamp((x - low) / (high - low), 0.0, 1.0);
+    return t * t * (3 - 2 * t);
+  };
+  const double flux = r > inner ? (1 - std::sqrt(inner / held)) / (held * held * held) / 2.63e-4 : 0;
+  return flux * smooth(inner, inner + 0.8, r) * (1 - smooth(outer - 6.5, outer, r));
+}
+
+// Running integrals of the disk light along the look angle, on the grid of the orbit table: the lit gas, the light,
+// the light to the power 1.5, and that power times the radius. A ring of disk light thinner than a pixel takes the
+// cover and the light from the difference of two entries. The rows have the look angles of Orbit() in Paths.cpp.
+std::vector<float> RingSums(const OrbitTable& orbit)
+{
+  std::vector<float> sums(static_cast<size_t>(orbit.rows) * orbit.cols * 4);
+  std::vector<double> look(orbit.rows);
+  for (int row = 0; row < orbit.rows; ++row)
+  {
+    const double s = 2 * (row * (1.0 / (orbit.rows - 1))) - 1;
+    look[row] = std::clamp(orbit.shadow + s * s * s * (s < 0 ? orbit.shadow : orbit.widest - orbit.shadow), 0.0, static_cast<double>(Pi));
+  }
+  const double low = 1 / (baked::DiskOuter + 1.0), high = 1 / (baked::DiskInner - 0.5);
+  for (int col = 0; col < orbit.cols; ++col)
+  {
+    double total[4] = {}, before[4] = {};
+    for (int row = 0; row < orbit.rows; ++row)
+    {
+      const double u = orbit.u[static_cast<size_t>(row) * orbit.cols + col], light = GasLight(u), power = light * std::sqrt(light);
+      const double now[4] = {light > 0 ? 1.0 : 0.0, light, power, power / std::clamp(u, low, high)};
+      float* out = &sums[(static_cast<size_t>(row) * orbit.cols + col) * 4];
+      for (int n = 0; n < 4; ++n)
+      {
+        if (row > 0) total[n] += 0.5 * (before[n] + now[n]) * (look[row] - look[row - 1]);
+        out[n] = static_cast<float>(total[n]);
+        before[n] = now[n];
+      }
+    }
+  }
+  return sums;
+}
+
 void Bind(int location, int unit, GLenum target, unsigned texture)
 {
   glActiveTexture(GL_TEXTURE0 + unit);
@@ -264,6 +312,7 @@ bool Renderer::Init(const std::string& dataFolder)
   m_bend = Texture2D(GL_R32F, BendCount, 1, GL_RED, GL_FLOAT, nullptr, false, false);
   m_images = Texture2D(GL_RGBA32F, ImageCount, 2, GL_RGBA, GL_FLOAT, nullptr, false, false);
   m_orbit = Texture2D(GL_R32F, OrbitSize, OrbitSize, GL_RED, GL_FLOAT, nullptr, false, false);
+  m_rings = Texture2D(GL_RGBA32F, OrbitSize, OrbitSize, GL_RGBA, GL_FLOAT, nullptr, false, false);
   m_packed.texture = Texture2D(GL_RGBA8, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, nullptr, false, false);
   glGenFramebuffers(1, &m_packed.buffer);
   glBindFramebuffer(GL_FRAMEBUFFER, m_packed.buffer);
@@ -283,9 +332,9 @@ bool Renderer::Init(const std::string& dataFolder)
 void Renderer::Release()
 {
   const unsigned buffers[] = {m_quadBuffer, m_starBuffer, m_bodyBuffer, m_textBuffer, m_farBuffer, m_reads[0], m_reads[1]};
-  const unsigned textures[] = {m_cube, m_noise, m_atlas, m_bend, m_images, m_orbit, m_planetMap, m_ringMap, m_moonMap, m_clouds, m_column, m_map};
+  const unsigned textures[] = {m_cube, m_noise, m_atlas, m_bend, m_images, m_orbit, m_planetMap, m_ringMap, m_moonMap, m_clouds, m_column, m_map, m_rings};
   glDeleteBuffers(7, buffers);
-  glDeleteTextures(12, textures);
+  glDeleteTextures(13, textures);
   m_uniforms.clear();
   const auto drop = [](Target& target)
   {
@@ -302,7 +351,7 @@ void Renderer::Release()
     *program = 0;
   }
   m_quadBuffer = m_starBuffer = m_bodyBuffer = m_textBuffer = m_farBuffer = m_reads[0] = m_reads[1] = 0;
-  m_cube = m_noise = m_atlas = m_bend = m_images = m_orbit = m_planetMap = m_ringMap = m_moonMap = m_clouds = m_column = m_map = 0;
+  m_cube = m_noise = m_atlas = m_bend = m_images = m_orbit = m_planetMap = m_ringMap = m_moonMap = m_clouds = m_column = m_map = m_rings = 0;
   m_tableRadius = m_tableSpeed = 0;
   m_exposure = 1, m_mean = 0, m_frames = 0;
   m_ready = false;
@@ -323,6 +372,8 @@ void Renderer::Lens(const HoleView& hole)
   glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ImageCount, 2, GL_RGBA, GL_FLOAT, images.data());
   glBindTexture(GL_TEXTURE_2D, m_orbit);
   glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, OrbitSize, OrbitSize, GL_RED, GL_FLOAT, orbit.u.data());
+  glBindTexture(GL_TEXTURE_2D, m_rings);
+  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, OrbitSize, OrbitSize, GL_RGBA, GL_FLOAT, RingSums(orbit).data());
   m_shadow = static_cast<float>(bend.shadow), m_first = static_cast<float>(bend.first);
   m_widest = static_cast<float>(orbit.widest), m_span = static_cast<float>(orbit.span);
   m_tableRadius = hole.radius, m_tableSpeed = hole.speed;
@@ -545,6 +596,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     glUniform2f(At(m_disk, "uLevel"), hole.activity, frame.fade * hole.disk);
     Bind(At(m_disk, "uOrbit"), 0, GL_TEXTURE_2D, m_orbit);
     Bind(At(m_disk, "uNoise"), 1, GL_TEXTURE_2D, m_noise);
+    Bind(At(m_disk, "uRings"), 2, GL_TEXTURE_2D, m_rings);
     Quad();
 
     // 5. The near half of the jet burst.

@@ -50,6 +50,7 @@ private:
   unsigned m_cube = 0, m_noise = 0, m_atlas = 0, m_bend = 0, m_images = 0, m_orbit = 0, m_planetMap = 0, m_ringMap = 0, m_moonMap = 0;
   unsigned m_clouds = 0, m_column = 0;       // volumes of the nebula: cloud noise and gas column
   unsigned m_map = 0;                        // top view of the galaxy
+  unsigned m_rings = 0;                      // running integrals of the disk light, on the grid of m_orbit
   // The light path tables in m_bend, m_images and m_orbit hold the camera state `m_camera`.
   // `m_tableRadius` and `m_tableSpeed` are the frame values that made that state; 0 before the first hole.
   CameraState m_camera{};
