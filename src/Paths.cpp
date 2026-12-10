@@ -153,6 +153,7 @@ CameraState Hovering(double radius)
 CameraState Falling(double radius, double share)
 {
   if (!(radius > 0) || !(share >= 0 && share <= 1)) throw std::invalid_argument("no camera can fall with that share of the free-fall speed");
+  if (share == 1.0) return Moving(radius, 0.0);
   // In the frame of free fall the proper radial speed of the camera is gamma (w - beta). That speed is -share beta.
   const double beta = std::sqrt(2 / radius), fall = share * beta, root = 1 - beta * beta + fall * fall;
   if (!(root >= 0)) throw std::invalid_argument("no camera can fall that slowly inside the horizon");
