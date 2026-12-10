@@ -8,7 +8,7 @@
 //  - a bright sight that is as large as the travel area of the look target keeps one place of the screen lit: the
 //    disc of the red supergiant, the inner disk of the hole or the globe of the planet covers that place for a large
 //    part of a 10 minute session (measured in rendered frames: 14% to 22% wear with a slow drift over a small area,
-//    7% to 8% with the roam);
+//    7% to 10% with the roam);
 //  - a glide reverses in one frame, so the object or the clock bounces like a ball off a wall;
 //  - every launch starts at the same place;
 //  - the look target or the clock leaves the screen;

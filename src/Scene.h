@@ -13,7 +13,8 @@ inline constexpr float ScreenWidth = 1920, ScreenHeight = 1080;
 // The sight that the camera looks at roams over most of the screen: the travel area of `HoleX` and `HoleY`, with
 // passes of about one minute. A bright sight can be as large as a third of the screen. With a slow drift over a
 // smaller area such a sight kept the same pixels lit: 14% to 22% wear of the most loaded pixel in 10 minutes,
-// against 7% to 8% with the roam. On the left the sight passes under the clock.
+// against 7% to 10% with the roam (the figure depends on where the roam stands when the bright stops come).
+// On the left the sight passes under the clock.
 struct Glide { float centre, travel, seconds; };
 inline constexpr Glide HoleX{960, 700, 61}, HoleY{540, 380, 43};
 inline constexpr float TurnSeconds = 6;               // a glide slows and reverses over this time on each side of a turn
