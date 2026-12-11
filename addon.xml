@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<addon id="screensaver.starlight" name="Starlight" version="3.0.2" provider-name="primez-x">
+<addon id="screensaver.starlight" name="Starlight" version="3.0.3" provider-name="primez-x">
   <requires>
     <import addon="kodi.binary.global.main" version="2.0.2"/>
     <import addon="kodi.binary.global.gui" version="5.15.0"/>
@@ -16,7 +16,10 @@
       <icon>icon.png</icon>
       <fanart>fanart.jpg</fanart>
     </assets>
-    <news>v3.0.2
+    <news>v3.0.3
+Fix the bright star that flared next to a far black hole and grew into a white square: the disk drew one pixel from the orbit of another ray past the edge of the path table. The Orion Nebula and the Pleiades dust now brighten gradually on approach instead of showing at full light while still small and far.
+
+v3.0.2
 Fix Mali-G52 FP16 reciprocal overflow on dark lensed sky pixels and disk mesh boundaries, clamp disk emission below the R11F ceiling, guard galaxy reprojection normalization, and clear cloud blur and newly allocated float targets so uninitialized border texels never leak into bloom.
 
 v3.0.1
