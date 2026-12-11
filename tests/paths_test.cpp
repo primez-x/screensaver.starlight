@@ -14,6 +14,7 @@
 //  - the orbit table carries wrong markers (escaped 0, lost 2), a wrong first column, or a NaN;
 //  - a star image lies inside the shadow or has a negative gain;
 //  - the camera phase table misses shadow/widest, holds a NaN, or encodes an invalid bCoord/invPhiScale;
+//  - the camera phase table marks a lit ray outside the shadow, so the disk mesh interpolates a wrong orbit;
 //  - the baked geodesic texture plus camera phase table disagrees with Orbit(camera) in the accretion disk band;
 //  - any value differs from the reference tools/paths.py (tests/paths_golden.h).
 #include "Baked.h"
@@ -237,7 +238,7 @@ int main(int argc, char** argv)
     {
       const float* row = &phases.data[static_cast<size_t>(i) * 4];
       const bool okFinite = std::isfinite(row[0]) && std::isfinite(row[1]) && std::isfinite(row[2]) && std::isfinite(row[3]);
-      const bool okMarker = row[2] == -2.0f || row[2] == -1.0f || (row[2] >= 0.0f && row[2] <= 1.0f && row[3] > 0.0f);
+      const bool okMarker = row[2] == -2.0f || (row[2] >= 0.0f && row[2] < (baked::GeoMaxB + baked::GeoBScale) / baked::GeoMaxB && row[3] > 0.0f);
       phaseValid = okFinite && okMarker;
     }
     Check(phaseValid, "the phase table holds a NaN or invalid bCoord/invPhiScale");
@@ -285,6 +286,27 @@ int main(int argc, char** argv)
       Check(checkedForward > 0 && worstForward < 1.5e-3, "the geodesic lookup disagrees with Orbit(camera) in the observable accretion disk band");
       Check(checkedAll > 0 && worstAll < 1.0e-2, "the geodesic lookup disagrees with Orbit(camera) near the anti-hole pole");
     }
+  }
+  // The disk mesh interpolates the phase rows of the cell corners. Outside the shadow the column of every lit ray must be
+  // the column of the ray's impact parameter: a mark between two lit rays interpolates into the column of an orbit that the
+  // fragment's ray does not follow, and that pixel draws at the full light cap (a far camera at 910 hole masses).
+  for (double radius : {8.0, 30.0, 125.0, 910.0, 3e4})
+  {
+    const CameraState camera = Hovering(radius);
+    const PhaseTable phases = CameraPhases(camera, 256);
+    const double spanR = std::max(phases.widest - phases.shadow, 2.0 * phases.first);
+    const double logFirst = std::log(phases.first), logSpan = std::log(spanR) - logFirst;
+    bool follows = true;
+    for (int j = 0; j < phases.halfCount; ++j)
+    {
+      const double alpha = j == phases.halfCount - 1 ? phases.widest : phases.shadow + std::exp(logFirst + j * (1.0 / (phases.halfCount - 1)) * logSpan);
+      const Arrival ray = Arriving(camera, alpha);
+      if (!ray.light) continue;
+      const double column = phases.data[static_cast<size_t>(phases.halfCount + j) * 4 + 2];
+      const double expect = ray.impact / (ray.impact + baked::GeoBScale) * (baked::GeoMaxB + baked::GeoBScale) / baked::GeoMaxB;
+      follows = follows && Near(column, expect, 1e-6);
+    }
+    Check(follows, "the phase table marks a lit ray outside the shadow: the disk mesh interpolates the mark into a wrong orbit");
   }
   if (failures) std::cerr << failures << " checks failed\n";
   return failures ? 1 : 0;

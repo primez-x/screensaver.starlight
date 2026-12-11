@@ -11,11 +11,12 @@ void main()
 {
   vec3 g0 = float(uVBlur.y) * texture(uGlow0, vUv).rgb;
   highp vec2 d0 = vec2(0.0, uVBlur.x * uVBlur.z);
-  g0 += float(uVBlur.w) * (texture(uGlow0, vUv + d0).rgb + texture(uGlow0, vUv - d0).rgb);
+  // Weight each tap before the sum, as in downsample4.frag.
+  g0 += float(uVBlur.w) * texture(uGlow0, vUv + d0).rgb + float(uVBlur.w) * texture(uGlow0, vUv - d0).rgb;
   if (uVTap1.y > 0.0)
   {
     highp vec2 d1 = vec2(0.0, uVBlur.x * uVTap1.x);
-    g0 += float(uVTap1.y) * (texture(uGlow0, vUv + d1).rgb + texture(uGlow0, vUv - d1).rgb);
+    g0 += float(uVTap1.y) * texture(uGlow0, vUv + d1).rgb + float(uVTap1.y) * texture(uGlow0, vUv - d1).rgb;
   }
   vec3 sum = uGlow.x * g0 + uGlow.y * texture(uGlow1, vUv).rgb
              + uGlow.z * texture(uGlow2, vUv).rgb + uGlow.w * texture(uGlow3, vUv).rgb;

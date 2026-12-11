@@ -51,6 +51,7 @@
 //  - the frame of the cloud is not orthonormal and right-handed, so the cloud shears or mirrors;
 //  - the camera flies through the gas;
 //  - the nebula pops in: the cloud shows at full light far away, or does not fade in with the distance;
+//  - a small far cloud (nebula or dust) shows at full light before the stop, brighter than the view at the stop;
 //  - a frame holds the nebula and the lens of the hole;
 //  - the stars of the star group are not at the group, shine without the nebula, or jump.
 // The red supergiant:
@@ -558,6 +559,10 @@ int main()
       Check(view.share == 0 || frame.hole.radius == 0, "a frame holds the nebula and the lens of the hole");
       // The fade with the distance: full inside NebulaNear, gone beyond NebulaFar, and no jump between frames.
       Check((range > NebulaNear || view.share == 1) && (range < NebulaFar || view.share == 0), "the nebula does not fade with the distance");
+      // The cloud keeps the same light per pixel at any distance: a small far cloud at full light looks brighter than
+      // the view at the stop. The fade runs evenly on the log of the range, to full light at the first key.
+      Check(range <= stop.keys[0].range * 1.001 || view.share < 1, "a far nebula shows at full light before the stop");
+      Check(range < std::sqrt(NebulaNear * NebulaFar) || view.share <= 0.5f, "the nebula does not fade evenly on the log of the range");
       if (shareBefore >= 0) Check(std::fabs(view.share - shareBefore) < 0.05f, "the nebula pops in");
       shareBefore = view.share;
       full |= view.share == 1, partly |= view.share > 0 && view.share < 1, absent |= view.share == 0;
@@ -637,6 +642,9 @@ int main()
       const Vec3d fromCentre = (pose.eye - stop.place) * (1 / stop.unit);
       const double range = Length(fromCentre);
       Check((range > ClusterNear || view.share == 1) && (range < ClusterFar || view.share == 0) && view.share >= 0 && view.share <= 1, "the dust does not fade with the distance");
+      // As the nebula: full light from the key where the view of the stop begins (the second key; the first is far out).
+      Check(range <= stop.keys[1].range * 1.001 || view.share < 1, "far dust shows at full light before the stop");
+      Check(range < std::sqrt(ClusterNear * ClusterFar) || view.share <= 0.5f, "the dust does not fade evenly on the log of the range");
       if (shareBefore >= 0) Check(std::fabs(view.share - shareBefore) < 0.1f, "the dust pops in");
       shareBefore = view.share;
       full |= view.share == 1, partly |= view.share > 0 && view.share < 1, absent |= view.share == 0;

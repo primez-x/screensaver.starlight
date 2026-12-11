@@ -7,9 +7,9 @@ in highp vec2 vUv;
 out vec4 fragment;
 void main()
 {
-  vec4 sum = texture(uSource, vUv + vec2(-uOffset.x, -uOffset.y))
-           + texture(uSource, vUv + vec2( uOffset.x, -uOffset.y))
-           + texture(uSource, vUv + vec2(-uOffset.x,  uOffset.y))
-           + texture(uSource, vUv + vec2( uOffset.x,  uOffset.y));
-  fragment = sum * 0.25;
+  // Weight each tap before the sum: in FP16 a sum of taps near the 65504 limit of the light targets overflows to inf.
+  fragment = 0.25 * texture(uSource, vUv + vec2(-uOffset.x, -uOffset.y))
+           + 0.25 * texture(uSource, vUv + vec2( uOffset.x, -uOffset.y))
+           + 0.25 * texture(uSource, vUv + vec2(-uOffset.x,  uOffset.y))
+           + 0.25 * texture(uSource, vUv + vec2( uOffset.x,  uOffset.y));
 }

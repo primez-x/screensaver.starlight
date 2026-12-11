@@ -17,9 +17,10 @@ const float PI = 3.14159265;
 const float TAU = 6.28318531;
 const float PHASE_FIRST = 1e-7;
 // STARLIGHT_LENS
+// A corner past the widest look angle takes the widest row: that ray passes the disk as well, and a mark there
+// would interpolate into the orbit of another ray across the cell.
 vec4 samplePhase(float look)
 {
-  if (look >= uRows.y) return vec4(0.0, 0.0, -1.0, 0.0);
   int halfN = textureSize(uPhase, 0).x / 2;
   float last = float(halfN - 1);
   int base = 0;

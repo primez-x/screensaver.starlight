@@ -155,9 +155,11 @@ struct NebulaView
   Vec3 x, y, z;                  // the frame of the cloud in sky coordinates: unit vectors, right-handed
   float share = 0;               // 0: no nebula in the frame; 1: the cloud at full light
 };
-// The cloud shows at full light inside NebulaNear radii and is gone beyond NebulaFar: on the flights the cloud fades
-// in and out while the cloud is a small patch. NebulaStars stars of the star group show with the cloud.
-inline constexpr float NebulaNear = 25, NebulaFar = 42;
+// The cloud shows at full light inside NebulaNear radii (the first key of the stop) and is gone beyond NebulaFar. A
+// cloud keeps the same light per pixel at any distance, so between the two the light fades evenly on the log of the
+// range: a small far cloud at full light looks brighter than the view at the stop. NebulaStars stars of the star
+// group show with the cloud.
+inline constexpr float NebulaNear = 5, NebulaFar = 42;
 inline constexpr int NebulaStars = 7;
 
 // ---- The red supergiant: a star of the catalogue that the flight visits (Betelgeuse). From far away the star is a
@@ -180,9 +182,9 @@ struct ClusterView
   int lamps = 0;
   float share = 0;               // 0: no dust in the frame; 1: the dust at full light
 };
-// The dust shows at full light inside ClusterNear radii and is gone beyond ClusterFar. The red supergiant stands
-// 25 radii from the cluster: the dust must end before that stop.
-inline constexpr float ClusterNear = 10, ClusterFar = 24;
+// The dust shows at full light inside ClusterNear radii (the second key of the stop) and is gone beyond ClusterFar,
+// with the fade of the nebula. The red supergiant stands 25 radii from the cluster: the dust must end before that stop.
+inline constexpr float ClusterNear = 4, ClusterFar = 24;
 
 // ---- The galaxy view. Near the plane of the galaxy the sky map and the catalogue stars show the Milky Way as the
 // Sun sees the galaxy. High over the plane a model of the galaxy takes over from the sky map, the far galaxies take

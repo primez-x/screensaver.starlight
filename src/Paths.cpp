@@ -371,18 +371,15 @@ PhaseTable CameraPhases(const CameraState& camera, int halfCount)
     }
     const Arrival ray = Arriving(camera, alpha);
     float* out = &table.data[static_cast<size_t>(idx) * 4];
-    // bCoord = -2 marks trapped / lost inside the shadow (u = 0.5); bCoord = -1 marks escaped / outside disk (u = 0).
+    // bCoord = -2 marks trapped / lost inside the shadow (u = 0.5). Past GeoMaxB the column runs on above 1: the
+    // lookup clamps to the edge column, whose orbit stays outside the disk, and the disk mesh, which interpolates
+    // the rows of the mesh corners, never meets a mark between two lit rays.
     if (!ray.light)
     {
       out[0] = 0.0f, out[1] = 0.0f, out[2] = -2.0f, out[3] = 0.0f;
       continue;
     }
     const double b = ray.impact;
-    if (b > maxB)
-    {
-      out[0] = 0.0f, out[1] = 0.0f, out[2] = -1.0f, out[3] = 0.0f;
-      continue;
-    }
     const double xi = (b / (b + scaleB)) * invNormB;
     const double invPs = 1.0 / std::max(phiAmp * b / std::sqrt(b * b + phiSoft), 1e-6);
     if (b > Critical + 1e-12)

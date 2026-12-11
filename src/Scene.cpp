@@ -521,7 +521,7 @@ Frame Scene::At(double seconds) const
   {
     const Stop& nebula = StopOf(Object::Nebula);
     const Vec3d fromCentre = (pose.eye - nebula.place) * (1 / nebula.unit), across = Cross(nebula.axis, nebula.node);
-    const float share = 1 - Smooth(NebulaNear, NebulaFar, static_cast<float>(Length(fromCentre)));
+    const float share = 1 - Smooth(std::log(NebulaNear), std::log(NebulaFar), std::log(static_cast<float>(Length(fromCentre))));
     if (share > 0)
     {
       NebulaView& view = frame.nebula;
@@ -558,7 +558,7 @@ Frame Scene::At(double seconds) const
   {
     const Stop& cluster = StopOf(Object::Cluster);
     const Vec3d fromCentre = (pose.eye - cluster.place) * (1 / cluster.unit);
-    const float share = 1 - Smooth(ClusterNear, ClusterFar, static_cast<float>(Length(fromCentre)));
+    const float share = 1 - Smooth(std::log(ClusterNear), std::log(ClusterFar), std::log(static_cast<float>(Length(fromCentre))));
     if (share > 0)
     {
       ClusterView& view = frame.cluster;

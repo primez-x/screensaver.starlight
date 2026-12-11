@@ -14,7 +14,8 @@ void main()
   {
     if (i >= uPairs) break;
     highp vec2 stepUv = uBlur.xy * uTaps[i].x;
-    sum += float(uTaps[i].y) * (textureLod(uSource, vUv + stepUv, uBlur.w) + textureLod(uSource, vUv - stepUv, uBlur.w));
+    // Weight each tap before the sum, as in downsample4.frag.
+    sum += float(uTaps[i].y) * textureLod(uSource, vUv + stepUv, uBlur.w) + float(uTaps[i].y) * textureLod(uSource, vUv - stepUv, uBlur.w);
   }
   fragment = sum;
 }
