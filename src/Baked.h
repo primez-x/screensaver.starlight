@@ -10,7 +10,7 @@ inline constexpr float GeoMaxB = 36.0f, GeoBScale = 10.0f;
 inline constexpr float GeoPhiAmp = 2.65f, GeoPhiSoft = 12.0f;
 inline constexpr int NoiseWidth = 4096, NoiseHeight = 512;
 inline constexpr float NoiseGain = 8.0f, SkyMax = 0.32f;
-inline constexpr int CoreFace = 512, CoreStars = 98304;
+inline constexpr int CoreFace = 512, CoreStars = 110592;
 inline constexpr int Face = 1024, Stars = 193993, StarStride = 24;
 // The red supergiant that the flight visits: row in the star file, and the place of that row in parsecs.
 inline constexpr int Supergiant = 112190;

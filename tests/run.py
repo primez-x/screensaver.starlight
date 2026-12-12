@@ -83,14 +83,21 @@ for name, (header, size) in expected.items():
 # Nuclear stars must surround the observer, including the bright quarter in Quiet sky.
 core_stars = value("CoreStars")
 octants = [0] * 8
+bright_inner = [0] * 8
 last = math.inf
 for i, (x, y, z, light, *colour) in enumerate(struct.iter_unpack("<4f4H", unpacked["nucleus.bin"])):
-    flux = light / (x*x + y*y + z*z)
+    distance2 = x*x + y*y + z*z
+    flux = light / distance2
     assert 0 < flux <= last * 1.00001, "central stars must be in apparent brightness order"
     last = flux
     if i < core_stars // 4:
-        octants[(x > 0) + 2 * (y > 0) + 4 * (z > 0)] += 1
+        sector = (x > 0) + 2 * (y > 0) + 4 * (z > 0)
+        octants[sector] += 1
+        # Count resolved stars in the inner parsec with a peak of at least one unit of linear light.
+        if distance2 <= 1 and flux * 100 >= 1:
+            bright_inner[sector] += 1
 assert min(octants) > core_stars // 100, "empty sector in the nuclear cluster"
+assert min(bright_inner) >= 500, "bright stars do not surround the camera in the inner parsec"
 
 # Check star buckets, cluster members, Quiet sky share, and Supergiant row.
 stars = list(struct.iter_unpack("<4f4H", unpacked["stars.bin"]))

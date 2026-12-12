@@ -522,13 +522,16 @@ void Renderer::DrawClock(const Frame& frame, const Settings& settings, const Clo
   glUniform1f(At(m_glyph, "uFade"), frame.clockFade);
   glBindBuffer(GL_ARRAY_BUFFER, m_textBuffer);
   glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, nullptr);
-  struct Run { float alpha; const float* rgb; };
-  const Run runs[3] = {{0.58f, digitRgb}, {0.52f, dateRgb}, {0.56f, dateRgb}};
-  for (int i = 0; i < 3; ++i)
+  // The wide date shadows overlap. Draw all shadows behind the date before any letter.
+  struct Run { int part; float ink, shadow; const float* rgb; };
+  const Run runs[] = {{0, 0.58f, 0.86f, digitRgb}, {1, 0.52f, 0.86f, dateRgb},
+                      {2, 0, 0.86f, dateRgb}, {2, 0.56f, 0, dateRgb}};
+  for (const Run& run : runs)
   {
-    if (m_clockCounts[i] <= 0) continue;
-    glUniform4f(At(m_glyph, "uColour"), runs[i].rgb[0], runs[i].rgb[1], runs[i].rgb[2], runs[i].alpha);
-    glDrawArrays(GL_TRIANGLES, m_clockStarts[i], m_clockCounts[i]);
+    if (m_clockCounts[run.part] <= 0) continue;
+    glUniform3fv(At(m_glyph, "uColour"), 1, run.rgb);
+    glUniform2f(At(m_glyph, "uOpacity"), run.ink, run.shadow);
+    glDrawArrays(GL_TRIANGLES, m_clockStarts[run.part], m_clockCounts[run.part]);
   }
 }
 

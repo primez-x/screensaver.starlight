@@ -42,7 +42,8 @@ NOISE = (4096, 512)
 NOISE_GAIN = 8.0                       # texture value t decodes to NOISE_GAIN * t * t
 FACE = 1024
 CORE_FACE = 512
-CORE_STARS = 98304
+CORE_FIELD, CORE_BRIGHT = 98304, 12288
+CORE_STARS = CORE_FIELD + CORE_BRIGHT
 SKY_MAX = 0.32                         # display value of sky texel 255
 SKY_FLOOR, SKY_CURVE, SKY_GAIN = 0.055, 1.25, 0.075
 STAR_GAIN = 30.0 / (2 * math.pi)       # peak pixel light of a V = 2 star
@@ -349,7 +350,7 @@ def far_galaxies():
 def central_stars():
     """Galactic bulge, nuclear disc, old cluster and young blue stars. All positions relative to Sagittarius A*."""
     rng = np.random.default_rng(428)
-    n = CORE_STARS
+    n = CORE_FIELD
     x = _from_sky(266.405, -28.936)
     basis = np.stack([x, np.cross(GALAXY_POLE, x), GALAXY_POLE])
     group = rng.choice(4, n, p=[.20, .23, .48, .09])
@@ -363,7 +364,17 @@ def central_stars():
     flux = np.minimum(56, .018 * (1 + rng.pareto(.90, n))**1.16) * np.choose(group, [.38, .62, 1.0, 1.13])
     bv = rng.normal(np.choose(group, [.95, .82, .72, -.15]), np.choose(group, [.33, .36, .46, .13]))
     bv[rng.random(n) < .08] = -.2
-    rows = np.column_stack([positions, flux * (radius / 10)**2, colour_of(bv)])
+    # The inner cluster surrounds the camera even above the narrow disc of young stars.
+    # A separate seed keeps the same bulge and cluster as the bright population changes.
+    rng = np.random.default_rng(429)
+    inner = rng.normal(size=(CORE_BRIGHT, 3))
+    distance = .01 + .72 * rng.random(CORE_BRIGHT)**.75
+    inner *= (distance / np.linalg.norm(inner, axis=1))[:, None]
+    bright = np.minimum(32, rng.lognormal(1, 1.25, CORE_BRIGHT))
+    tint = np.where(rng.random(CORE_BRIGHT) < .30, rng.normal(-.10, .14, CORE_BRIGHT), rng.normal(.78, .41, CORE_BRIGHT))
+    flux = np.concatenate([flux, bright])
+    radius = np.concatenate([radius, distance])
+    rows = np.column_stack([np.vstack([positions, inner]), flux * (radius / 10)**2, colour_of(np.concatenate([bv, tint]))])
     return pack_stars(rows[np.argsort(-flux)])
 
 
@@ -888,7 +899,7 @@ def glyphs():
         face.set_variation_by_axes([weight])
         ascent, descent = face.getmetrics()
         height = ascent + descent + 2 * pad
-        spread, blur = (11, 5) if index == 0 else (7, 3)
+        spread, blur = (11, 5) if index == 0 else (23, 12)
         for character in characters:
             advance = face.getlength(character)
             width = math.ceil(advance) + 2 * pad
