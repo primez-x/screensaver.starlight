@@ -421,27 +421,28 @@ void MusicResponse::Advance(const StarlightAudio& audio, float dt)
     value += (target - value) * (1 - std::exp(-dt / seconds));
   };
   for (auto& flare : m_flares) flare.age += dt;
-  const float onset = std::clamp((audio.bass - m_floor - .085f) * 6, 0.f, 1.f);
-  follow(m_floor, audio.bass, .33f);
-  follow(m_beat, 0, .21f);
-  follow(m_body, audio.loudness, .42f);
-  follow(m_spark, 0, .116f);
-  // A sharp rise in a sustained bass line can fall below the full-band onset detector.
-  const float hit = audio.bassSerial != m_bass ? audio.bassHit : 0;
-  m_bass = audio.bassSerial;
-  if (m_flares[m_slot].age > .32f && (hit > .2f || (onset > .25f && audio.bass > .76f)))
+  follow(m_beat, 0, .16f);
+  follow(m_body, audio.loudness, .23f);
+  // Spectrum already separates attacks. A second timer drops syncopation and fast kick patterns.
+  if (audio.bassSerial != m_bass && audio.bassHit > 0)
   {
-    m_beat = std::max({.58f, hit, onset});
+    m_beat = audio.bassHit;
     m_slot = (m_slot + 1) % m_flares.size();
     const float phase = .17f + .381966f * (m_count % 1024) + .095f * Hash(m_count, 52);
-    m_flares[m_slot] = {0, 9.5f + 7 * Hash(m_count, 51), phase - std::floor(phase), m_beat};
+    m_flares[m_slot] = {0, 11.f + 8 * Hash(m_count, 51), phase - std::floor(phase), m_beat};
     ++m_count;
   }
-  const float treble = audio.high * audio.high;
-  if (audio.transientSerial != m_transient)
-    m_spark = std::max(m_spark, audio.transientHit * treble);
+  m_bass = audio.bassSerial;
+  // Launch a knot on the attack frame. The high band feeds the quieter jet between attacks.
+  m_jetAge += dt;
+  follow(m_spark, 0, .105f);
+  if (audio.transientSerial != m_transient && audio.transientHit > 0)
+  {
+    m_jetAge = 0;
+    m_spark = std::max(m_spark, audio.transientHit);
+  }
   m_transient = audio.transientSerial;
-  follow(m_jet, m_spark + .42f * treble, .058f);
+  follow(m_jet, audio.high * audio.high, .055f);
   m_intensity = audio.intensity;
 }
 
@@ -461,22 +462,23 @@ void MusicResponse::Apply(Frame& frame) const
   }
   if (hole.disk <= 0) return;
   const float strength = m_intensity * hole.disk;
-  hole.activity += strength * (.40f * m_body + .14f * m_beat);
+  // Only the slow envelope changes total disk activity. Fast events heat individual filaments.
+  hole.activity += .08f * strength * m_body;
   for (unsigned n = 0; n < m_flares.size() && hole.spotCount < 4; ++n)
   {
     const Flare& flare = m_flares[(m_slot + m_flares.size() - n) % m_flares.size()];
-    if (flare.age >= 1.28f) continue;
+    if (flare.age >= .8f) continue;
     const float phase = flare.phase - flare.age * DiskRate * std::pow(flare.radius, -1.5f) / (2 * Pi);
-    const float gain = (1 - std::exp(-flare.age / .044f)) * std::exp(-flare.age / .49f) *
-                       (1 - Smooth(1, 1.28f, flare.age)) * 12 * flare.strength * strength;
-    hole.spots[hole.spotCount++] = {phase - std::floor(phase), flare.radius, gain, 1.7f + .56f * flare.age};
+    const float gain = (1 - Smooth(.44f, .8f, flare.age)) * std::exp(-flare.age / .21f) *
+                       8.f * flare.strength * strength;
+    hole.spots[hole.spotCount++] = {phase - std::floor(phase), flare.radius, gain, 1.65f, 4.f + 6.f * flare.age};
   }
-  const float jet = strength * (4.1f * m_jet + .56f * m_beat + .04f * m_body) *
+  const float jet = strength * (6.5f * m_spark + 1.3f * m_jet + .35f * m_beat) *
                     Smooth(BodyRange, BodyRange + 6, static_cast<float>(hole.radius));
-  if (jet > .001f && jet > hole.jet)
+  if (jet > .004f && jet > hole.jet)
   {
     hole.jet = jet;
-    hole.jetFront = 38 + 34 * std::min(m_flares[m_slot].age, 1.f);
+    hole.jetFront = 30 + 42 * std::min(m_jetAge, 1.f);
   }
 }
 
@@ -485,12 +487,13 @@ Frame Scene::Orbit(double seconds) const
 {
   Frame frame{};
   const double time = seconds + m_start;
-  const double azimuth = std::remainder(time * .0085, 2 * Pi);
-  const double elevation = .29 + .17 * std::sin(time * .019);
+  constexpr double rate = .027, tiltRate = .05, latitude = .4, swing = .25;
+  const double azimuth = std::remainder(time * rate, 2 * Pi);
+  const double elevation = std::asin(latitude + swing * std::sin(time * tiltRate));
   const Vec3 across = Turn(Disk().node, Disk().side, static_cast<float>(azimuth));
   const Vec3 away = Turn(across, Disk().normal, static_cast<float>(elevation));
   HoleView& hole = frame.hole;
-  hole.radius = 95 + 22 * std::cos(time * .027);
+  hole.radius = 102 + 34 * std::cos(time * .035);
   hole.direction = away * -1;
   hole.speed = Falling(hole.radius, 0).w;
   hole.x = Disk().node, hole.y = Disk().side, hole.normal = Disk().normal;
@@ -498,15 +501,20 @@ Frame Scene::Orbit(double seconds) const
   frame.nucleus = 1;
   frame.nuclearEye = away * static_cast<float>(hole.radius * MassParsec);
   frame.eye = Narrow(StopOf(Object::Hole).place) + frame.nuclearEye;
-  const Vec3 right = Unit(Cross(hole.direction, hole.normal));
+  // Parallel transport keeps the camera from rolling against the stars as the disk tilts.
+  // Integrate sin(elevation) over azimuth in the left-handed disk frame.
+  const Vec3 level = Unit(Cross(hole.direction, hole.normal));
+  const double bank = rate * (latitude * seconds - swing / tiltRate * std::cos(time * tiltRate));
+  const Vec3 right = Turn(level, Cross(level, hole.direction), static_cast<float>(std::remainder(bank, 2 * Pi)));
   const Vec3 up = Cross(right, hole.direction);
-  const float dx = (GlideAt(HoleX, m_phase[0], seconds) - 960) * .56f / baked::Focal;
-  const float dy = (GlideAt(HoleY, m_phase[1], seconds) - 540) * .52f / baked::Focal;
+  // Keep the shadow near the centre and spread the bright arcs across the panel.
+  const float dx = (GlideAt(HoleX, m_phase[0], seconds) - HoleX.centre) * .21f / baked::Focal;
+  const float dy = (GlideAt(HoleY, m_phase[1], seconds) - HoleY.centre) * .245f / baked::Focal;
   frame.forward = Unit(hole.direction - right * dx + up * dy);
   frame.right = Unit(Cross(frame.forward, up));
   frame.up = Cross(frame.right, frame.forward);
   // A fixed exposure preserves bass pulses without pumping the stellar background.
-  hole.activity = .80f;
+  hole.activity = .65f;
   frame.limit = .65f;
   frame.fixedExposure = true;
   return frame;

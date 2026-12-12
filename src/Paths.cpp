@@ -406,7 +406,7 @@ PhaseTable CameraPhases(const CameraState& camera, int halfCount)
       out[2] = static_cast<float>(xi);
       out[3] = static_cast<float>(invPs);
     }
-    else if (uCam >= 0.20)
+    else if (uCam >= 1.0 / PlungeEdge)
     {
       out[0] = 0.0f, out[1] = 0.0f, out[2] = -2.0f, out[3] = 0.0f;
     }

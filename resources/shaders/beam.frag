@@ -26,12 +26,17 @@ void main()
   float g2 = float(min(dot(gap, gap) / (2.0 * width * width), 40.0));
   float beam = exp2(-g2 * LOG2E) / (max(sqrt(float(sine2)), 0.12) * float(1.0 + 0.06 * along));
   float reach = (1.0 - smoothstep(float(uBurst.y - 6.0), float(uBurst.y + 1.0), float(along)))
-                * smoothstep(7.0, 17.0, float(along)) * exp2(-float(min(along * (LOG2E / 34.0), 58.0)));
-  float c = 0.5 + 0.5 * cos(float((along - uBurst.y) * 0.55));
-  float knots = 0.55 + 0.45 * (c * c * c);
+                * smoothstep(6.5, 12.0, float(along)) * exp2(-float(min(along * (LOG2E / 34.0), 58.0)));
+  // A narrow hot spine and outward shocks sit inside the cooler, expanding sheath.
+  float phase = float(along - uBurst.y);
+  float c = 0.5 + 0.5 * cos(phase * .82 + .65 * sin(phase * .39));
+  float knots = c * c * c;
+  float spine = exp2(-g2 * (LOG2E * 11.0));
+  vec3 plasma = uTint * (.45 + .55 * knots)
+              + mix(uTint, vec3(1.0), .72) * spine * (.38 + 1.62 * knots);
   float nearSide = sign(float(s)) * sign(float(-axisToHole));
   float toward = 0.775 + 0.225 * nearSide;
   float half_ok = uBurst.z == 0.0 || nearSide * float(uBurst.z) > 0.0 ? 1.0 : 0.0;
   float seen = step(0.0, float(t)) * half_ok;
-  fragment = vec4(uTint * (float(uBurst.x * uBurst.w) * 0.8 * beam * reach * knots * toward * seen), 0.0);
+  fragment = vec4(plasma * (float(uBurst.x * uBurst.w) * 0.8 * beam * reach * toward * seen), 0.0);
 }

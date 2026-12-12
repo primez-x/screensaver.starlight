@@ -49,7 +49,7 @@ inline constexpr Ellipse Stars[StarCount] = {
   {30.915f, 0.45f, 3600.0f / 22, 0.55f, 4.1f, 5.2f, 0.80f, 42, {1.0f, 0.57f, 0.31f}},
 };
 struct Body { Vec3 position; Vec3 light; float soft = 0; };   // soft: extra blur radius in 1080p pixels at StoryDistance
-struct Spot { float azimuth, radius, gain, size; };           // azimuth in turns; a hot clump in the disk
+struct Spot { float azimuth, radius, gain, size, stretch = 1; };  // azimuth in turns, radial size, tangential stretch
 struct Story
 {
   std::array<Body, MaxBodies> bodies;   // slots 0..2 the stars, 3 the planet, then captured matter
@@ -240,7 +240,7 @@ private:
   struct Flare { float age = 3, radius = 10, phase = 0, strength = 0; };
   std::array<Flare, 4> m_flares{};
   unsigned m_slot = 0, m_count = 0, m_bass = 0, m_transient = 0;
-  float m_floor = 0, m_beat = 0, m_body = 0, m_spark = 0, m_jet = 0, m_intensity = 1;
+  float m_beat = 0, m_body = 0, m_spark = 0, m_jetAge = 0, m_jet = 0, m_intensity = 1;
 };
 // A launch starts at a random time of the hour before LaunchEnd: not inside the last minutes at the hole and not
 // inside the black seam.

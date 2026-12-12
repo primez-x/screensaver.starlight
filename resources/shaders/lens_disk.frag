@@ -29,6 +29,7 @@ const float GL4_X[4] = float[4](-0.86113631, -0.33998104, 0.33998104, 0.86113631
 const float GL4_W[4] = float[4](0.17392742, 0.32607258, 0.32607258, 0.17392742);
 const float GL2_X[2] = float[2](-0.57735027, 0.57735027);
 // STARLIGHT_LENS
+// STARLIGHT_GAS
 vec4 samplePhase(float look)
 {
   if (look >= uRows.y) return vec4(0.0, 0.0, -1.0, 0.0);
@@ -87,7 +88,10 @@ float gasLight(float r, out float edge)
   float held = max(r, uDisk.x);
   float flux = r > uDisk.x ? (1.0 - sqrt(uDisk.x / held)) / (held * held * held) * (1.0 / 2.63e-4) : 0.0;
   edge = smoothstep(uDisk.x, uDisk.x + 0.8, r) * (1.0 - smoothstep(uDisk.y - 6.5, uDisk.y, r));
-  return flux * edge;
+  float inner = innerLight(r);
+  float light = flux * edge + .32 * inner;
+  edge = max(edge, .52 * inner);
+  return light;
 }
 float exposedFor(float level)
 {
@@ -99,34 +103,28 @@ mediump float gas(float u, float r, vec2 du, vec2 dv)
   float turn = inversesqrt(r) / r;
   vec2 duPx = du * 4096.0, dvPx = dv * 512.0;
   float lod = 0.5 * log2(max(max(duPx.x * duPx.x + dvPx.x * dvPx.x, duPx.y * duPx.y + dvPx.y * dvPx.y), 1.0));
-  mediump float a = textureLod(uNoise, vec2(u + turn * uFlow0.x + uFlow0.y, v), lod).r;
-  mediump float b = textureLod(uNoise, vec2(u + turn * uFlow1.x + uFlow1.y, v), lod).r;
-  mediump float n = 1.0 + (float(uDisk.z) * (a * a * float(uFlow0.z) + b * b * float(uFlow1.z)) - 1.0) * float(uFlow0.w);
-  for (int i = 0; i < uSpots; ++i)
-  {
-    float along = r - uSpot[i].y;
-    float d2a = along * along * uSpot[i].w;
-    if (d2a < 12.0)
-    {
-      float across = (fract(u - uSpot[i].x + 0.5) - 0.5) * 6.2831853 * uSpot[i].y;
-      float d2 = d2a + across * across * uSpot[i].w;
-      if (d2 < 12.0) n += float(uSpot[i].z) * exp2(-float(d2 * LOG2E));
-    }
-  }
-  return max(n, 0.0);
+  return filaments(u, r, v, turn, lod);
+}
+// The outer disk orbits. Gas inside the last stable orbit falls with conserved angular momentum.
+float shiftAt(float r, vec2 path, float turnSign, float leg)
+{
+  float momentum = max(path.x, 0.0) * turnSign;
+  float shift = r < uDisk.x ? plungeShift(1.0 / r, path.x, momentum, leg)
+                            : (1.0 + (inversesqrt(r) / r) * momentum) * inversesqrt(1.0 - 3.0 / r);
+  return max(shift / max(path.y, 1e-6), 1e-3);
 }
 // Evaluates one disk crossing. Returns (cover, lit, clear).
 vec3 evalCrossing(int order, float swept, float az, vec2 du, vec2 gradLook, float look, float width, float lo, float hi,
                   float logLo, float invLogW, int interpMode, vec4 phMid, vec4 phLo, vec4 phHi, vec2 path, float turnSign)
 {
-  float uOuter = 1.0 / uDisk.y, uInner = 1.0 / uDisk.x;
+  float uOuter = 1.0 / uDisk.y, uInner = 1.0 / uPlungeEdge;
   float uMid = geoUFromPhase(phMid, swept);
   float uLo = geoUFromPhase(phLo, swept);
   float uHi = geoUFromPhase(phHi, swept);
   float uMin = min(uMid, min(uLo, uHi));
   float uMax = max(uMid, max(uLo, uHi));
   if (uMax <= uOuter || uMin >= uInner) return vec3(0.0, 0.0, 1.0);
-  float low = 1.0 / (uDisk.y + 1.0), high = 1.0 / (uDisk.x - 0.5);
+  float low = 1.0 / (uDisk.y + 1.0), high = 1.0 / (uPlungeEdge - 0.5);
   float rMid = 1.0 / clamp(uMid, low, high);
   float rLo = 1.0 / clamp(uLo, low, high);
   float rHi = 1.0 / clamp(uHi, low, high);
@@ -137,9 +135,7 @@ vec3 evalCrossing(int order, float swept, float az, vec2 du, vec2 gradLook, floa
   {
     float edge = 0.0;
     float light = gasLight(rMid, edge);
-    float held = max(rMid, uDisk.x);
-    float momentum = path.x * turnSign;
-    float shift = (1.0 + (inversesqrt(held) / held) * momentum) / (sqrt(max(1.0 - 3.0 / held, 1e-3)) * max(path.y, 1e-6));
+    float shift = shiftAt(rMid, path, turnSign, phMid.y + swept);
     cov = 1.0;
     lev = vec2(light, light) / (shift * shift * shift);
     clr = 1.0 - clamp(edge * (0.55 + 0.4 * smoothstep(0.0, 1.2, light)), 0.0, 0.96);
@@ -246,13 +242,11 @@ vec3 evalCrossing(int order, float swept, float az, vec2 du, vec2 gradLook, floa
     }
     if (covered <= 1e-6 || sPower <= 1e-12) return vec3(0.0, 0.0, 1.0);
     float light = exp2(0.66666667 * log2(sPower));
-    rad = clamp(sRad / sPower, uDisk.x, uDisk.y);
+    rad = clamp(sRad / sPower, uPlungeEdge, uDisk.y);
     float edge = 0.0;
     gasLight(rad, edge);
     vec2 pathUse = path.x >= 0.0 ? path : arriving(cos(midAngle), sin(midAngle));
-    float held = max(rad, uDisk.x);
-    float momentum = max(pathUse.x, 0.0) * turnSign;
-    float shift = (1.0 + (inversesqrt(held) / held) * momentum) / (sqrt(max(1.0 - 3.0 / held, 1e-3)) * max(pathUse.y, 1e-6));
+    float shift = shiftAt(rad, pathUse, turnSign, phMid.y + swept);
     cov = pathUse.x >= 0.0 ? covered : 0.0;
     lev = vec2(light, sPlain) / (shift * shift * shift);
     clr = 1.0 - clamp(edge * (0.55 + 0.4 * smoothstep(0.0, 1.2, light)), 0.0, 0.96);

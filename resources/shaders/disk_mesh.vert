@@ -12,7 +12,7 @@ uniform vec4 uMeshCfg;                 // uBandMode (>0.5 for k1-wide), maxVisib
 out vec4 vPh;
 out float vFirst;
 out float vAz;
-out mediump vec2 vKin;                 // momentum (path.x * turnSign), invEnergyGain (negative when path.x < 0)
+out mediump vec3 vKin;                 // momentum (path.x * turnSign), invEnergyGain, impact parameter
 const float PI = 3.14159265;
 const float TAU = 6.28318531;
 const float PHASE_FIRST = 1e-7;
@@ -65,7 +65,7 @@ void main()
     vPh = vec4(0.0, 0.0, -1.0, 0.0);
     vFirst = first;
     vAz = 0.0;
-    vKin = vec2(0.0, 1.0);
+    vKin = vec3(0.0, 1.0, 0.0);
     float c0 = cos(uRows.x), s0 = sin(uRows.x);
     vec3 clip0 = uView * (c0 * uHole + s0 * e);
     gl_Position = vec4(clip0.xy, 0.0, clip0.z);
@@ -88,7 +88,7 @@ void main()
   vFirst = first;
   vAz = az0;
   float turnSign = dot(cross(e, uHole), uDiskN);
-  vKin = path.x >= 0.0 ? vec2(path.x * turnSign, 1.0 / max(path.y, 1e-4)) : vec2(0.0, 1.0);
+  vKin = path.x >= 0.0 ? vec3(path.x * turnSign, 1.0 / max(path.y, 1e-4), path.x) : vec3(0.0, 1.0, 0.0);
   vec3 clip = uView * d;
   gl_Position = vec4(clip.xy, 0.0, clip.z);
 }

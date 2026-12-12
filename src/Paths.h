@@ -4,6 +4,10 @@
 #include <vector>
 namespace starlight
 {
+// Inner limit of the faint emission from gas that plunges past the last stable orbit.
+inline constexpr float PlungeEdge = 5.0f;
+// The inward extent needs 320 samples per side for the oblique rays of the final fall.
+inline constexpr int PhaseHalf = 320;
 // The camera near the hole. `beta` is the speed of free fall (from rest at infinity) past a hovering
 // observer, `w` the radial speed of the camera against that free fall (outward positive), `gamma`
 // the Lorentz factor of `w`. A hovering camera has w = beta. Inside the horizon no camera can hover.

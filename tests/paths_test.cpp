@@ -230,7 +230,7 @@ int main(int argc, char** argv)
       for (int k = 0; k < 2; ++k) same = same && Near(images[(golden::ImageCount + at) * 4 + k], expect.images[i][4 + k], 2e-4, 2e-5);
       Check(same, "the star image table differs from the reference");
     }
-    const PhaseTable phases = CameraPhases(camera, 256);
+    const PhaseTable phases = CameraPhases(camera, PhaseHalf);
     Check(Near(phases.shadow, expect.shadow, 1e-9), "the phase table holds a wrong shadow angle");
     Check(Near(phases.widest, expect.widest, 1e-6), "the phase table holds a wrong widest look angle");
     bool phaseValid = phases.data.size() == static_cast<size_t>(2 * phases.halfCount) * 4;
@@ -247,7 +247,7 @@ int main(int argc, char** argv)
       double worstForward = 0.0, worstAll = 0.0;
       int checkedForward = 0, checkedAll = 0;
       const double uMin = 1.0 / baked::DiskOuter;
-      const double uMax = 1.0 / baked::DiskInner;
+      const double uMax = 1.0 / PlungeEdge;
       for (int row = 0; row < orbit.rows; ++row)
       {
         const double s = 2.0 * (row * (1.0 / (orbit.rows - 1))) - 1.0;
@@ -293,7 +293,7 @@ int main(int argc, char** argv)
   for (double radius : {8.0, 30.0, 125.0, 910.0, 3e4})
   {
     const CameraState camera = Hovering(radius);
-    const PhaseTable phases = CameraPhases(camera, 256);
+    const PhaseTable phases = CameraPhases(camera, PhaseHalf);
     const double spanR = std::max(phases.widest - phases.shadow, 2.0 * phases.first);
     const double logFirst = std::log(phases.first), logSpan = std::log(spanR) - logFirst;
     bool follows = true;

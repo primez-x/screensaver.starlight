@@ -19,7 +19,7 @@ namespace starlight
 namespace
 {
 constexpr int SceneLines = 1080;                 // the scene target has at most this many lines
-constexpr int BendCount = 256, ImageCount = 1024, PhaseHalf = 256, BoundsCount = 128;
+constexpr int BendCount = 256, ImageCount = 1024, BoundsCount = 128;
 constexpr int LightGrid = 32, CloudDiv = 4;      // 32^3 Pleiades irradiance grid (128 KB RGBA8); 1/4-scale cloud march
 constexpr int MeterSize = 32, MeterDown = 8;     // 32x32 -> 8x8 -> 1x1 exact mean without glGenerateMipmap
 constexpr float DiskScale = 1.102f;              // disk light scale: the far view equals the disk maps of version 2.0.0
@@ -860,7 +860,7 @@ bool Renderer::Init(const std::string& dataFolder, bool orbitOnly)
     };
     const unsigned short* gHalf = reinterpret_cast<const unsigned short*>(geo.data());
     const float uMinThresh = 1.0f / (baked::DiskOuter + 1.5f);
-    const float uMaxThresh = 1.0f / (baked::DiskInner - 0.5f);
+    const float uMaxThresh = 1.0f / (PlungeEdge - 0.5f);
     for (int ix = 0; ix < baked::GeoWidth; ++ix)
     {
       int firstHit = -1, lastSafe = -1;
@@ -1576,7 +1576,8 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
       {
         const float along = 6.0f + i * segStep;
         const float width = 0.32f + 0.03f * along;
-        const float peak = hole.jet * frame.fade * 0.8f / (0.12f * (1.0f + 0.06f * along)) * std::exp(-along / 34.0f);
+        // The spine reaches twice the sheath intensity at a shock.
+        const float peak = hole.jet * frame.fade * 2.4f / (0.12f * (1.0f + 0.06f * along)) * std::exp(-along / 34.0f);
         if (peak <= 1.5e-4f) break;
         const float sigma = std::min(std::sqrt(2.0f * std::log(peak / 1.5e-4f)) + 0.45f, 4.6f);
         const float reach = width * sigma;
@@ -2195,11 +2196,13 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
       const float spanR = std::max(m_widest - m_shadow, 2.0f * m_phaseFirst);
       const float invLogSpan = 1.0f / (std::log(spanR) - logFirst);
       std::array<float, 16> spots{};
+      std::array<float, 4> stretch{};
       const int spotCount = std::clamp(hole.spotCount, 0, 4);
       for (int i = 0; i < spotCount; ++i)
       {
         const Spot& spot = hole.spots[i];
         spots[i * 4] = spot.azimuth, spots[i * 4 + 1] = spot.radius, spots[i * 4 + 2] = spot.gain;
+        stretch[i] = 1 / spot.stretch;
         spots[i * 4 + 3] = 1 / (2 * spot.size * spot.size);
       }
       const auto bindDiskCommon = [&](unsigned prog)
@@ -2208,6 +2211,8 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
           glUniform4f(At(prog, k ? "uFlow1" : "uFlow0"), hole.flow[k].turns, hole.flow[k].offset, hole.flow[k].weight, hole.flow[k].contrast);
         glUniform4fv(At(prog, "uSpot"), 4, spots.data());
         glUniform1i(At(prog, "uSpots"), spotCount);
+        glUniform4fv(At(prog, "uInvStretch"), 1, stretch.data());
+        glUniform1f(At(prog, "uPlungeEdge"), PlungeEdge);
         glUniform4f(At(prog, "uDisk"), baked::DiskInner, baked::DiskOuter, baked::NoiseGain, DiskScale);
         glUniform3fv(At(prog, "uTint"), 1, settings.accent.data());
         glUniform2f(At(prog, "uLevel"), hole.activity, frame.fade * hole.disk);
@@ -2279,7 +2284,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
                       static_cast<float>(m_camera.w), static_cast<float>(m_camera.gamma));
           glUniform4f(At(prog, "uRows"), m_shadow, m_widest, logFirst, invLogSpan);
           glUniform4f(At(prog, "uMeshCfg"), bandMode, maxVisLook, seamStart, seamEnd);
-          glUniform4f(At(prog, "uDiskInv"), 1.0f / baked::DiskOuter, 1.0f / baked::DiskInner,
+          glUniform4f(At(prog, "uDiskInv"), 1.0f / baked::DiskOuter, 1.0f / PlungeEdge,
                       1.0f / (baked::DiskOuter - baked::DiskInner), std::sqrt(baked::DiskInner));
           bindDiskCommon(prog);
           Bind(At(prog, "uPhase"), 2, GL_TEXTURE_2D, m_phase);

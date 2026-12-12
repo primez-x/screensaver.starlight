@@ -410,6 +410,52 @@ int main()
     }
   }
 
+  // The orbit must move the viewpoint, keep the shadow near the centre and retain some panel drift.
+  for (unsigned seed : {1u, 7u, 42u})
+  {
+    const Scene scene(seed, deep);
+    float minX = 1920, maxX = 0;
+    for (int n = 0; n < 600; ++n)
+    {
+      const Frame f = scene.Orbit(n);
+      const float z = Dot(f.forward, f.hole.direction);
+      const float x = baked::Focal * Dot(f.right, f.hole.direction) / z;
+      const float y = baked::Focal * Dot(f.up, f.hole.direction) / z;
+      minX = std::min(minX, x), maxX = std::max(maxX, x);
+      Check(std::fabs(x) < 150 && std::fabs(y) < 95, "music orbit tracks across the screen");
+      Check(Dot(f.hole.direction, scene.Orbit(n + 12).hole.direction) < .986f, "camera barely orbits the disk");
+      Check(std::fabs(Dot(f.forward, f.right)) < 1e-5f && Length(Cross(f.right, f.forward) - f.up) < 1e-5f,
+            "music camera axes shear");
+    }
+    Check(maxX - minX > 120, "the orbit pins bright gas to the same pixels");
+  }
+  // A fast bass line must light gas on the first frame of each hit. A held level must never replay a hit.
+  {
+    const Scene scene(7, deep);
+    MusicResponse music;
+    StarlightAudio audio{};
+    audio.bass = audio.bassHit = audio.loudness = 1;
+    const Frame base = scene.Orbit(0);
+    for (int n = 0; n < 180; ++n)
+    {
+      if (n < 60 && n % 12 == 0) ++audio.bassSerial;
+      music.Advance(audio, 1.f / 60);
+      Frame frame = base;
+      music.Apply(frame);
+      if (n < 60 && n % 12 == 0)
+        Check(frame.hole.spotCount && frame.hole.spots[0].gain > 1, "a kick starts late or misses the disk");
+      Check(frame.hole.activity <= base.hole.activity + .12f, "a kick flashes the whole disk");
+      if (n == 179) Check(frame.hole.spotCount == 0, "a held bass line retriggers gas");
+    }
+    audio = {};
+    audio.transientSerial = 1;
+    audio.transientHit = 1;
+    music.Advance(audio, 1.f / 60);
+    Frame attack = base;
+    music.Apply(attack);
+    Check(attack.hole.jet > 1, "a short transient disappears before the next display frame");
+  }
+
   // Silence, held serials and the hourly seam must never trigger a burst or move the camera.
   {
     const Scene scene(21, deep);

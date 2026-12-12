@@ -18,7 +18,7 @@
 // A frame file holds one record per line, a key and numbers:
 //   size W H / camera right(3) up(3) forward(3) / eye x y z / gains sky stars fade / exposure E (pinned)
 //   deep 0|1 / accent r g b / accent2 r g b / hole direction(3) x(3) y(3) normal(3) radius speed
-//   flow turns offset weight contrast (twice) / spot azimuth radius gain size (up to 4 lines)
+//   flow turns offset weight contrast (twice) / spot azimuth radius gain size stretch (up to 4 lines)
 //   level activity jet jetFront disk / point direction(3) lens light(3) soft / clock hours minutes day month
 //   nucleus eye(3) share / surface map colour(3) / star direction(3) light
 //   globe centre(3) axis(3) prime(3) scale polar ringInner ringOuter haze tint(3) moon disc
@@ -80,7 +80,7 @@ Job ReadSpec(const std::string& path)
     else if (key == "spot" && hole.spotCount < 4)
     {
       Spot& spot = hole.spots[hole.spotCount++];
-      in >> spot.azimuth >> spot.radius >> spot.gain >> spot.size;
+      in >> spot.azimuth >> spot.radius >> spot.gain >> spot.size >> spot.stretch;
     }
     else if (key == "level")
     {
@@ -214,7 +214,7 @@ void WriteSpec(const std::string& path, const Job& job, float exposure)
     for (const Flow& flow : hole.flow) out << ' ' << flow.turns << ' ' << flow.offset << ' ' << flow.weight << ' ' << flow.contrast;
     out << '\n';
     for (int i = 0; i < hole.spotCount; ++i)
-      out << "spot " << hole.spots[i].azimuth << ' ' << hole.spots[i].radius << ' ' << hole.spots[i].gain << ' ' << hole.spots[i].size << '\n';
+      out << "spot " << hole.spots[i].azimuth << ' ' << hole.spots[i].radius << ' ' << hole.spots[i].gain << ' ' << hole.spots[i].size << ' ' << hole.spots[i].stretch << '\n';
     out << "level " << hole.activity << ' ' << hole.jet << ' ' << hole.jetFront << ' ' << hole.disk << '\n';
     for (int i = 0; i < frame.pointCount; ++i)
     {
