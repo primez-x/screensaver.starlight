@@ -376,7 +376,8 @@ def gas_texture(rc, seed=7):
     radius = R_IN + (np.arange(height) + .5) / height * (R_OUT - R_IN)
     row = np.log(radius / R_IN) / math.log(R_OUT / R_IN) * (shape[0] - 1)
     turn = 2.2 * np.log(radius / R_IN) / (2 * math.pi) * shape[1]
-    column = np.arange(width)[None, :] * (shape[1] / width) + turn[:, None]
+    # The gas turns toward lower azimuth (the flow phases in Scene.cpp), so a trailing arm gains azimuth outward.
+    column = np.arange(width)[None, :] * (shape[1] / width) - turn[:, None]
     linear = rc.sample(gas, column, np.repeat(row[:, None], width, 1), wrap_x=True)
     return np.clip(np.round(np.sqrt(linear / NOISE_GAIN) * 255), 0, 255).astype(np.uint8)
 
