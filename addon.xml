@@ -17,7 +17,7 @@
       <fanart>fanart.jpg</fanart>
     </assets>
     <news>v3.0.4
-Fix the black hole disk gas that seemed to spin backwards: the spiral arms now trail the turn of the disk, as sheared gas does, instead of leading it.
+Fix the black hole disk gas that seemed to spin backwards: the spiral arms now trail the turn of the disk, as sheared gas does, instead of leading the turn.
 
 v3.0.3
 Fix the bright star that flared next to a far black hole and grew into a white square: the disk drew one pixel from the orbit of another ray past the edge of the path table. The Orion Nebula and the Pleiades dust now brighten gradually on approach instead of showing at full light while still small and far.
