@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<addon id="screensaver.starlight" name="Starlight" version="4.1.0" provider-name="primez-x">
+<addon id="screensaver.starlight" name="Starlight" version="4.1.1" provider-name="primez-x">
   <requires>
     <import addon="kodi.binary.global.main" version="2.0.2"/>
     <import addon="kodi.binary.global.gui" version="5.15.0"/>
@@ -16,7 +16,10 @@
       <icon>icon.png</icon>
       <fanart>fanart.jpg</fanart>
     </assets>
-    <news>v4.1.0
+    <news>v4.1.1
+The clock and date keep a steady brightness and a soft shadow as stars and bright rings pass behind the text.
+
+v4.1.0
 The music camera keeps Sagittarius A* near the centre as the view turns. Bass hits brighten curved streaks of gas. Sharp notes send bright knots along the jets. A faint spiral of gas now extends inside the last stable orbit in both the journey and the music view.
 
 v4.0.0

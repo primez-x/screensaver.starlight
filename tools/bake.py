@@ -875,21 +875,20 @@ def cluster_bricks(volume):
 # ------------------------------------------------------------------ clock glyphs
 
 def glyphs():
-    """Manrope 2-channel RG8 atlas at twice 1080p size: R = crisp glyph coverage, G = soft dark halo."""
+    """Manrope 2-channel RG8 atlas at twice 1080p size: R = crisp glyph coverage, G = soft text shadow."""
     path = str(ROOT / "tools/fonts/manrope.woff2")
     sets = (("clock", 104, 200, "0123456789:"), ("date", 22, 400, "".join(sorted(set("".join(MONTHS)))) + "0123456789"))
     pad, scale = 44, 2
     atlas_w, atlas_h = 2048, 1280
     cells, x, y, line = [], 0, 0, 0
     crisp = Image.new("L", (atlas_w, atlas_h), 0)
-    halo = Image.new("L", (atlas_w, atlas_h), 0)
+    shadow = Image.new("L", (atlas_w, atlas_h), 0)
     for index, (_, size, weight, characters) in enumerate(sets):
         face = ImageFont.truetype(path, size * scale)
         face.set_variation_by_axes([weight])
         ascent, descent = face.getmetrics()
         height = ascent + descent + 2 * pad
-        blur_r = 20 if index == 0 else 13
-        boost = 3.6 if index == 0 else 3.2
+        spread, blur = (11, 5) if index == 0 else (7, 3)
         for character in characters:
             advance = face.getlength(character)
             width = math.ceil(advance) + 2 * pad
@@ -897,15 +896,14 @@ def glyphs():
                 x, y, line = 0, y + line, 0
             cell = Image.new("L", (width, height), 0)
             ImageDraw.Draw(cell).text((pad, pad), character, font=face, fill=255)
-            blurred = np.asarray(cell.filter(ImageFilter.GaussianBlur(radius=blur_r)), np.float32) / 255.0
-            blurred = np.power(np.clip(blurred * boost, 0.0, 1.0), 0.72)
             crisp.paste(cell, (x, y))
-            halo.paste(Image.fromarray(np.round(blurred * 255).astype(np.uint8)), (x, y))
+            mask = cell.filter(ImageFilter.MaxFilter(spread)).filter(ImageFilter.GaussianBlur(blur))
+            shadow.paste(mask, (x, y))
             cells.append((character, index, x, y, width, height, advance / scale))
             x, line = x + width, max(line, height)
         x, y, line = 0, y + line, 0
     assert y + line <= atlas_h
-    rg = np.stack([np.asarray(crisp, np.uint8), np.asarray(halo, np.uint8)], axis=-1)
+    rg = np.stack([np.asarray(crisp, np.uint8), np.asarray(shadow, np.uint8)], axis=-1)
     return rg, cells, pad / scale, scale
 
 
@@ -1002,7 +1000,8 @@ def main():
         for name, surface in (("jupiter", jupiter_surface), ("proxima", rocky_surface)):
             write(name + ".bin", (*PLANET, 3), coded(surface(rc)), paeth_shape=(PLANET[1], PLANET[0], 3))
     if wanted("glyphs"):
-        write("glyphs.bin", (atlas.shape[1], atlas.shape[0], 2), atlas, paeth_shape=(atlas.shape[0], atlas.shape[1], 2))
+        # Plain zlib avoids a full 5 MiB Paeth reconstruction at every screensaver start.
+        write("glyphs.bin", (atlas.shape[1], atlas.shape[0], 2), atlas)
     if wanted("sky"):
         write("sky.bin", (FACE, FACE, 3), sky_cube(rc, args.data / "milkyway_2020_4k.exr"), paeth_shape=(6 * FACE, FACE, 3))
     if wanted("gas"):

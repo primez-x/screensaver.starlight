@@ -479,7 +479,7 @@ void Renderer::Blur(float stepX, float stepY, float sigma, float level)
   Quad();
 }
 
-void Renderer::DrawClock(const Frame& frame, const Settings& settings, const ClockText& clock, bool blackSeam)
+void Renderer::DrawClock(const Frame& frame, const Settings& settings, const ClockText& clock)
 {
   if (clock.hours.empty()) return;
   const std::string key = clock.hours + ":" + clock.minutes + "/" + std::to_string(clock.month) + "/" + clock.day;
@@ -519,17 +519,15 @@ void Renderer::DrawClock(const Frame& frame, const Settings& settings, const Clo
   glUseProgram(m_glyph);
   glUniform2f(At(m_glyph, "uOffset"), frame.clockX, frame.clockY);
   Bind(At(m_glyph, "uAtlas"), 0, GL_TEXTURE_2D, m_atlas);
-  Bind(At(m_glyph, "uScene"), 1, GL_TEXTURE_2D, m_glow[1][1].texture);
-  if (!blackSeam) Bind(At(m_glyph, "uDetail"), 2, GL_TEXTURE_2D, m_down8.texture);
+  glUniform1f(At(m_glyph, "uFade"), frame.clockFade);
   glBindBuffer(GL_ARRAY_BUFFER, m_textBuffer);
   glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, nullptr);
-  struct Run { float alpha, ceiling; const float* rgb; };
-  const Run runs[3] = {{0.34f, 0.86f, digitRgb}, {0.24f, 0.65f, dateRgb}, {0.28f, 0.78f, dateRgb}};
+  struct Run { float alpha; const float* rgb; };
+  const Run runs[3] = {{0.58f, digitRgb}, {0.52f, dateRgb}, {0.56f, dateRgb}};
   for (int i = 0; i < 3; ++i)
   {
     if (m_clockCounts[i] <= 0) continue;
-    glUniform4f(At(m_glyph, "uColour"), runs[i].rgb[0], runs[i].rgb[1], runs[i].rgb[2], runs[i].alpha * frame.clockFade);
-    glUniform3f(At(m_glyph, "uAdapt"), blackSeam ? 0.0f : m_exposure, frame.clockFade, runs[i].ceiling);
+    glUniform4f(At(m_glyph, "uColour"), runs[i].rgb[0], runs[i].rgb[1], runs[i].rgb[2], runs[i].alpha);
     glDrawArrays(GL_TRIANGLES, m_clockStarts[i], m_clockCounts[i]);
   }
 }
@@ -1656,11 +1654,9 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     glEnable(GL_BLEND);
-    DrawClock(frame, settings, clock, true);
+    DrawClock(frame, settings, clock);
     glDisableVertexAttribArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
-    glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, 0);
     glUseProgram(0);

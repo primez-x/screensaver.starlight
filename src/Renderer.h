@@ -49,7 +49,7 @@ private:
   bool Float(Target& target, int width, int height, bool mips, TargetFormat format = TargetFormat::Rgba16f);
   void DropTarget(Target& target);
   void Blur(float stepX, float stepY, float sigma, float level);
-  void DrawClock(const Frame& frame, const Settings& settings, const ClockText& clock, bool blackSeam = false);
+  void DrawClock(const Frame& frame, const Settings& settings, const ClockText& clock);
   void UpdateClusterLight(const ClusterView& cluster);
   void UpdateStarTiles(const Vec3& eye, bool deep, bool central);
   void Lens(const HoleView& hole, float pxRad);
