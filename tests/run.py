@@ -55,6 +55,10 @@ value = lambda name: int(re.search(r"\b%s = (\d+)" % name, baked)[1])
 ints = lambda name: [int(v) for v in re.findall(r"\d+", re.search(r"\b%s\[\d+\] = \{(.*?)\};" % name, baked, re.S)[1])]
 neb_atlas, clu_atlas = ints("NebulaAtlas"), ints("ClusterAtlas")
 expected = {
+    "nucleus.bin": ((value("CoreStars"), value("StarStride"), 0), value("CoreStars") * value("StarStride")),
+    "bulge.bin": ((value("CoreFace"), value("CoreFace"), 3), 6 * value("CoreFace") ** 2 * 3),
+    "jupiter.bin": ((value("PlanetWidth"), value("PlanetHeight"), 3), value("PlanetWidth") * value("PlanetHeight") * 3),
+    "proxima.bin": ((value("PlanetWidth"), value("PlanetHeight"), 3), value("PlanetWidth") * value("PlanetHeight") * 3),
     "stars.bin": ((value("Stars"), value("StarStride"), 0), value("Stars") * value("StarStride")),
     "sky.bin": ((value("Face"), value("Face"), 3), 6 * value("Face") ** 2 * 3),
     "noise.bin": ((value("NoiseWidth"), value("NoiseHeight"), 1), value("NoiseWidth") * value("NoiseHeight")),
@@ -75,6 +79,18 @@ expected = {
 unpacked = {}
 for name, (header, size) in expected.items():
     unpacked[name] = load_sld2(root / "resources/data" / name, header, size)
+
+# Nuclear stars must surround the observer, including the bright quarter in Quiet sky.
+core_stars = value("CoreStars")
+octants = [0] * 8
+last = math.inf
+for i, (x, y, z, light, *colour) in enumerate(struct.iter_unpack("<4f4H", unpacked["nucleus.bin"])):
+    flux = light / (x*x + y*y + z*z)
+    assert 0 < flux <= last * 1.00001, "central stars must be in apparent brightness order"
+    last = flux
+    if i < core_stars // 4:
+        octants[(x > 0) + 2 * (y > 0) + 4 * (z > 0)] += 1
+assert min(octants) > core_stars // 100, "empty sector in the nuclear cluster"
 
 # Check star buckets, cluster members, Quiet sky share, and Supergiant row.
 stars = list(struct.iter_unpack("<4f4H", unpacked["stars.bin"]))

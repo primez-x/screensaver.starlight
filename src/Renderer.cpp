@@ -520,6 +520,7 @@ void Renderer::DrawClock(const Frame& frame, const Settings& settings, const Clo
   glUniform2f(At(m_glyph, "uOffset"), frame.clockX, frame.clockY);
   Bind(At(m_glyph, "uAtlas"), 0, GL_TEXTURE_2D, m_atlas);
   Bind(At(m_glyph, "uScene"), 1, GL_TEXTURE_2D, m_glow[1][1].texture);
+  if (!blackSeam) Bind(At(m_glyph, "uDetail"), 2, GL_TEXTURE_2D, m_down8.texture);
   glBindBuffer(GL_ARRAY_BUFFER, m_textBuffer);
   glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, nullptr);
   struct Run { float alpha, ceiling; const float* rgb; };
@@ -533,14 +534,17 @@ void Renderer::DrawClock(const Frame& frame, const Settings& settings, const Clo
   }
 }
 
-bool Renderer::EnsurePlanetAssets()
+bool Renderer::EnsurePlanetAssets(Surface surface)
 {
-  if (m_planetMap) return true;
+  if (m_planetMap && surface == m_surface) return true;
+  DropPlanetAssets();
+  m_surface = surface;
+  const char* map = surface == Surface::Jupiter ? "jupiter.bin" : surface == Surface::Proxima ? "proxima.bin" : "planet.bin";
   std::vector<unsigned char> planet, rings, moon;
   unsigned planetHeader[3] = {baked::PlanetWidth, baked::PlanetHeight, 3};
   unsigned ringHeader[3] = {baked::RingCount, 1, 4};
   unsigned moonHeader[3] = {baked::MoonWidth, baked::MoonHeight, 3};
-  if (!Load(m_dataFolder + "planet.bin", planetHeader, planet, static_cast<size_t>(baked::PlanetWidth) * baked::PlanetHeight * 3)
+  if (!Load(m_dataFolder + map, planetHeader, planet, static_cast<size_t>(baked::PlanetWidth) * baked::PlanetHeight * 3)
       || !Load(m_dataFolder + "rings.bin", ringHeader, rings, static_cast<size_t>(baked::RingCount) * 4)
       || !Load(m_dataFolder + "moon.bin", moonHeader, moon, static_cast<size_t>(baked::MoonWidth) * baked::MoonHeight * 3))
     return false;
@@ -670,7 +674,7 @@ void Renderer::DropCloudNoise()
   m_clouds = 0;
 }
 
-bool Renderer::Init(const std::string& dataFolder)
+bool Renderer::Init(const std::string& dataFolder, bool orbitOnly)
 {
   Release();
   m_error.clear();
@@ -691,8 +695,9 @@ bool Renderer::Init(const std::string& dataFolder)
     if (ec) m_hasBinaryCache = false;
   }
 
-  // Validate headers of all 15 baked files immediately (fail fast on bad data); load only core assets now.
-  std::vector<unsigned char> stars, sky, noise, geo, atlas;
+  // Validate the stop assets before the first frame.
+  std::vector<unsigned char> stars, sky, noise, geo, atlas, centre, bulge;
+  unsigned coreHeader[3] = {baked::CoreStars, baked::StarStride, 0}, bulgeHeader[3] = {baked::CoreFace, baked::CoreFace, 3};
   unsigned starHeader[3] = {baked::Stars, baked::StarStride, 0}, skyHeader[3] = {baked::Face, baked::Face, 3};
   unsigned noiseHeader[3] = {baked::NoiseWidth, baked::NoiseHeight, 1}, geoHeader[3] = {baked::GeoWidth, baked::GeoHeight, 2};
   unsigned atlasHeader[3] = {baked::AtlasWidth, baked::AtlasHeight, baked::AtlasChannels};
@@ -706,12 +711,21 @@ bool Renderer::Init(const std::string& dataFolder)
   const size_t indBytes = static_cast<size_t>(baked::BrickGrid) * baked::BrickGrid * baked::BrickGrid * 4;
   const size_t nebBrickBytes = static_cast<size_t>(baked::NebulaAtlas[0]) * baked::NebulaAtlas[1] * baked::NebulaAtlas[2] * 4;
   const size_t cluBrickBytes = static_cast<size_t>(baked::ClusterAtlas[0]) * baked::ClusterAtlas[1] * baked::ClusterAtlas[2];
-  if (!Load(dataFolder + "stars.bin", starHeader, stars, static_cast<size_t>(baked::Stars) * baked::StarStride)
-      || !Load(dataFolder + "sky.bin", skyHeader, sky, static_cast<size_t>(6) * baked::Face * baked::Face * 3)
+  // The continuous orbit never uses the Solar neighbourhood or the clock. Check those files without inflation.
+  const auto voyage = [&](const char* name, unsigned* header, std::vector<unsigned char>& data, size_t bytes)
+  {
+    return orbitOnly ? CheckHeader(dataFolder + name, header, bytes) : Load(dataFolder + name, header, data, bytes);
+  };
+  if (!voyage("stars.bin", starHeader, stars, static_cast<size_t>(baked::Stars) * baked::StarStride)
+      || !voyage("sky.bin", skyHeader, sky, static_cast<size_t>(6) * baked::Face * baked::Face * 3)
+      || !Load(dataFolder + "nucleus.bin", coreHeader, centre, static_cast<size_t>(baked::CoreStars) * baked::StarStride)
+      || !Load(dataFolder + "bulge.bin", bulgeHeader, bulge, static_cast<size_t>(6) * baked::CoreFace * baked::CoreFace * 3)
       || !Load(dataFolder + "noise.bin", noiseHeader, noise, static_cast<size_t>(baked::NoiseWidth) * baked::NoiseHeight)
       || !Load(dataFolder + "geodesic.bin", geoHeader, geo, static_cast<size_t>(baked::GeoWidth) * baked::GeoHeight * 2)
-      || !Load(dataFolder + "glyphs.bin", atlasHeader, atlas, static_cast<size_t>(baked::AtlasWidth) * baked::AtlasHeight * baked::AtlasChannels)
+      || !voyage("glyphs.bin", atlasHeader, atlas, static_cast<size_t>(baked::AtlasWidth) * baked::AtlasHeight * baked::AtlasChannels)
       || !CheckHeader(dataFolder + "planet.bin", planetHeader, static_cast<size_t>(baked::PlanetWidth) * baked::PlanetHeight * 3)
+      || !CheckHeader(dataFolder + "jupiter.bin", planetHeader, static_cast<size_t>(baked::PlanetWidth) * baked::PlanetHeight * 3)
+      || !CheckHeader(dataFolder + "proxima.bin", planetHeader, static_cast<size_t>(baked::PlanetWidth) * baked::PlanetHeight * 3)
       || !CheckHeader(dataFolder + "rings.bin", ringHeader, static_cast<size_t>(baked::RingCount) * 4)
       || !CheckHeader(dataFolder + "moon.bin", moonHeader, static_cast<size_t>(baked::MoonWidth) * baked::MoonHeight * 3)
       || !CheckHeader(dataFolder + "clouds.bin", cloudHeader, cloudCells * 3)
@@ -749,10 +763,10 @@ bool Renderer::Init(const std::string& dataFolder)
   glBindBuffer(GL_ARRAY_BUFFER, m_dynQuadBuffer);
   glBufferData(GL_ARRAY_BUFFER, 36 * sizeof(float), nullptr, GL_STREAM_DRAW);
   {
-    const auto buildGrid = [](int cols, int rows, unsigned vbo, unsigned ibo) -> int
+    const auto buildGrid = [](int cols, int rows, unsigned vbo, unsigned ibo, bool shadow = false) -> int
     {
       std::vector<float> verts;
-      verts.reserve(static_cast<size_t>(cols + 1) * (rows + 1) * 2);
+      verts.reserve(static_cast<size_t>(cols + 1) * (rows + 1) * 2 + (shadow ? 2 : 0));
       for (int r = 0; r <= rows; ++r)
       {
         const float v = static_cast<float>(r) / rows;
@@ -763,7 +777,7 @@ bool Renderer::Init(const std::string& dataFolder)
         }
       }
       std::vector<unsigned short> idx;
-      idx.reserve(static_cast<size_t>(cols) * rows * 6);
+      idx.reserve(static_cast<size_t>(cols) * (rows * 6 + (shadow ? 3 : 0)));
       const int stride = cols + 1;
       for (int r = 0; r < rows; ++r)
         for (int c = 0; c < cols; ++c)
@@ -774,13 +788,21 @@ bool Renderer::Init(const std::string& dataFolder)
           const unsigned short e = static_cast<unsigned short>(d + 1);
           idx.insert(idx.end(), {a, b, d, b, e, d});
         }
+      if (shadow)
+      {
+        // Close the sky mesh at the shadow rim. Each triangle ends at the same black centre vertex.
+        const auto centre = static_cast<unsigned short>(verts.size() / 2);
+        verts.insert(verts.end(), {0, -1});
+        for (unsigned short c = 0; c < cols; ++c)
+          idx.insert(idx.end(), {static_cast<unsigned short>(c + 1), c, centre});
+      }
       glBindBuffer(GL_ARRAY_BUFFER, vbo);
       glBufferData(GL_ARRAY_BUFFER, verts.size() * sizeof(float), verts.data(), GL_STATIC_DRAW);
       glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
       glBufferData(GL_ELEMENT_ARRAY_BUFFER, idx.size() * sizeof(unsigned short), idx.data(), GL_STATIC_DRAW);
       return static_cast<int>(idx.size());
     };
-    m_skyMeshIndices = buildGrid(SkyMeshCols, SkyMeshRows, m_skyMeshVbo, m_skyMeshIbo);
+    m_skyMeshIndices = buildGrid(SkyMeshCols, SkyMeshRows, m_skyMeshVbo, m_skyMeshIbo, true);
     m_diskMeshIndices = buildGrid(DiskMeshCols, DiskMeshRows, m_diskMeshVbo, m_diskMeshIbo);
     m_galMeshIndices = buildGrid(GalMeshCols, GalMeshRows, m_galMeshVbo, m_galMeshIbo);
     std::vector<float> bVerts;
@@ -815,15 +837,18 @@ bool Renderer::Init(const std::string& dataFolder)
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
   }
   static_assert(sizeof(RawStar) == baked::StarStride, "RawStar layout matches stars.bin");
-  m_starRaw.resize(baked::Stars);
-  std::memcpy(m_starRaw.data(), stars.data(), static_cast<size_t>(baked::Stars) * sizeof(RawStar));
-  m_starQuiet.assign(baked::Stars, 0);
-  for (int bi = 0; bi < baked::BucketCount; ++bi)
+  if (!orbitOnly)
   {
-    const baked::StarBucket& b = baked::StarBuckets[bi];
-    for (int k = 0; k < b.quietCount; ++k) m_starQuiet[b.start + k] = 1;
+    m_starRaw.resize(baked::Stars);
+    std::memcpy(m_starRaw.data(), stars.data(), static_cast<size_t>(baked::Stars) * sizeof(RawStar));
+    m_starQuiet.assign(baked::Stars, 0);
+    for (int bi = 0; bi < baked::BucketCount; ++bi)
+    {
+      const baked::StarBucket& b = baked::StarBuckets[bi];
+      for (int k = 0; k < b.quietCount; ++k) m_starQuiet[b.start + k] = 1;
+    }
+    m_supergiantRow = baked::Supergiant;
   }
-  m_supergiantRow = baked::Supergiant;
   m_starCacheValid = false;
   {
     const auto halfToFloat = [](unsigned short h) -> float
@@ -850,7 +875,7 @@ bool Renderer::Init(const std::string& dataFolder)
     }
   }
   glBindBuffer(GL_ARRAY_BUFFER, m_starBuffer);
-  glBufferData(GL_ARRAY_BUFFER, stars.size(), nullptr, GL_DYNAMIC_DRAW);
+  glBufferData(GL_ARRAY_BUFFER, std::max(stars.size(), centre.size()), nullptr, GL_DYNAMIC_DRAW);
   glBindBuffer(GL_ARRAY_BUFFER, m_bodyBuffer);
   glBufferData(GL_ARRAY_BUFFER, MaxBodies * sizeof(Point), nullptr, GL_STREAM_DRAW);
   glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -861,17 +886,24 @@ bool Renderer::Init(const std::string& dataFolder)
   }
   glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-  glGenTextures(1, &m_cube);
-  glBindTexture(GL_TEXTURE_CUBE_MAP, m_cube);
-  for (int face = 0; face < 6; ++face)
-    glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, GL_RGB8, baked::Face, baked::Face, 0, GL_RGB, GL_UNSIGNED_BYTE,
-                 sky.data() + static_cast<size_t>(face) * baked::Face * baked::Face * 3);
-  glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-  glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
-  glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+  m_coreRaw.resize(baked::CoreStars);
+  std::memcpy(m_coreRaw.data(), centre.data(), centre.size());
+  const auto cube = [](unsigned& texture, int size, const unsigned char* data)
+  {
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, texture);
+    for (int face = 0; face < 6; ++face)
+      glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, GL_RGB8, size, size, 0, GL_RGB, GL_UNSIGNED_BYTE,
+                   data + static_cast<size_t>(face) * size * size * 3);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+  };
+  if (!orbitOnly) cube(m_cube, baked::Face, sky.data());
+  cube(m_bulge, baked::CoreFace, bulge.data());
   m_noise = Texture2D(GL_R8, baked::NoiseWidth, baked::NoiseHeight, GL_RED, GL_UNSIGNED_BYTE, noise.data(), true, true);
-  m_atlas = Texture2D(GL_RG8, baked::AtlasWidth, baked::AtlasHeight, GL_RG, GL_UNSIGNED_BYTE, atlas.data(), true, false);
+  if (!orbitOnly) m_atlas = Texture2D(GL_RG8, baked::AtlasWidth, baked::AtlasHeight, GL_RG, GL_UNSIGNED_BYTE, atlas.data(), true, false);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
   m_bend = Texture2D(GL_R32F, BendCount, 1, GL_RED, GL_FLOAT, nullptr, false, false);
   m_images = Texture2D(GL_RGBA32F, ImageCount, 2, GL_RGBA, GL_FLOAT, nullptr, false, false);
@@ -907,6 +939,8 @@ void Renderer::Release()
   DropCloudNoise();
   const unsigned buffers[] = {m_quadBuffer, m_dynQuadBuffer, m_skyMeshVbo, m_skyMeshIbo, m_diskMeshVbo, m_diskMeshIbo, m_diskBandVbo, m_diskBandIbo, m_galMeshVbo, m_galMeshIbo, m_starBuffer, m_bodyBuffer, m_textBuffer, m_reads[0], m_reads[1]};
   const unsigned textures[] = {m_cube, m_noise, m_atlas, m_bend, m_images, m_geo, m_phase, m_bounds};
+  glDeleteTextures(1, &m_bulge);
+  m_bulge = 0;
   glDeleteBuffers(15, buffers);
   glDeleteTextures(8, textures);
   if (m_sceneStencil) glDeleteRenderbuffers(1, &m_sceneStencil);
@@ -915,6 +949,7 @@ void Renderer::Release()
   m_uniforms.fill({});
   m_clockKey.clear();
   m_starRaw.clear();
+  m_coreRaw.clear();
   m_starQuiet.clear();
   m_starApparent.clear();
   m_starCacheValid = false;
@@ -944,15 +979,16 @@ void Renderer::Release()
   m_ready = false;
 }
 
-// Packs the 385 angular sky tiles contiguously into m_starBuffer when camera moves past rebuildRad or style flips.
-void Renderer::UpdateStarTiles(const Vec3& eye, bool deep)
+// The two catalogues share one VBO. Anchor nuclear tiles at the centre for the entire close orbit.
+// During the wider approach, parallax spans whole tiles. Submit that field in one draw.
+void Renderer::UpdateStarTiles(const Vec3& eye, bool deep, bool central)
 {
   const float rebuildRad = std::max(8.0f, 0.08f * std::sqrt(Dot(eye, eye)));
   const Vec3 delta{eye.x - m_starCacheEye.x, eye.y - m_starCacheEye.y, eye.z - m_starCacheEye.z};
-  if (m_starCacheValid && m_starCacheDeep == deep && Dot(delta, delta) <= rebuildRad * rebuildRad) return;
-  auto tileOf = [](float dx, float dy, float dz, float d2) -> int
+  if (m_starCacheValid && m_starCacheCentral == central && m_starCacheDeep == deep && Dot(delta, delta) <= rebuildRad * rebuildRad) return;
+  auto tileOf = [central](float dx, float dy, float dz, float d2) -> int
   {
-    if (d2 < 400.0f) return 0;  // local < 20 pc bubble
+    if (!central && d2 < 400.0f) return 0;  // local < 20 pc bubble
     const float ax = std::fabs(dx), ay = std::fabs(dy), az = std::fabs(dz);
     int face = 0;
     float u = 0, v = 0;
@@ -967,12 +1003,14 @@ void Renderer::UpdateStarTiles(const Vec3& eye, bool deep)
   Vec3 dirSum[StarTileCount] = {};
   float minD2[StarTileCount], peakL[StarTileCount];
   for (int t = 0; t < StarTileCount; ++t) minD2[t] = 1e30f, peakL[t] = 0.0f;
-  const int nStars = static_cast<int>(m_starRaw.size());
-  counts[0] = baked::ClusterMembers;
-  for (int i = baked::ClusterMembers; i < nStars; ++i)
+  const auto& catalogue = central ? m_coreRaw : m_starRaw;
+  const int nStars = central && !deep ? baked::CoreStars / 4 : static_cast<int>(catalogue.size());
+  const int members = central ? 0 : baked::ClusterMembers;
+  counts[0] = members;
+  for (int i = members; i < nStars; ++i)
   {
-    if (!deep && !m_starQuiet[i]) continue;
-    const RawStar& s = m_starRaw[i];
+    if (!central && !deep && !m_starQuiet[i]) continue;
+    const RawStar& s = catalogue[i];
     const float dx = s.x - eye.x, dy = s.y - eye.y, dz = s.z - eye.z;
     const float d2 = dx * dx + dy * dy + dz * dz;
     const int t = tileOf(dx, dy, dz, d2);
@@ -982,7 +1020,7 @@ void Renderer::UpdateStarTiles(const Vec3& eye, bool deep)
       const float invD = 1.0f / std::sqrt(d2);
       dirSum[t].x += dx * invD, dirSum[t].y += dy * invD, dirSum[t].z += dz * invD;
       if (d2 < minD2[t]) minD2[t] = d2;
-      const float l = std::min(s.peak10 * 100.0f / std::max(d2, 0.25f), StarCap);
+      const float l = std::min(s.peak10 * 100.0f / std::max(d2, 1e-8f), StarCap);
       if (l > peakL[t]) peakL[t] = l;
     }
   }
@@ -1000,22 +1038,22 @@ void Renderer::UpdateStarTiles(const Vec3& eye, bool deep)
   }
   std::vector<RawStar> packed(static_cast<size_t>(total));
   m_starApparent.assign(static_cast<size_t>(total), 0.0f);
-  for (int i = 0; i < baked::ClusterMembers; ++i) packed[cursor[0]++] = m_starRaw[i];
+  for (int i = 0; i < members; ++i) packed[cursor[0]++] = catalogue[i];
   struct TileEntry { RawStar star; float app; int rawIdx; };
   std::vector<TileEntry> tileBuf;
   std::vector<int> tileRaw(static_cast<size_t>(total), -1);
   m_supergiantRow = -1;
-  for (int i = baked::ClusterMembers; i < nStars; ++i)
+  for (int i = members; i < nStars; ++i)
   {
-    if (!deep && !m_starQuiet[i]) continue;
-    const RawStar& s = m_starRaw[i];
+    if (!central && !deep && !m_starQuiet[i]) continue;
+    const RawStar& s = catalogue[i];
     const float dx = s.x - eye.x, dy = s.y - eye.y, dz = s.z - eye.z;
     const float d2 = dx * dx + dy * dy + dz * dz;
     const int t = tileOf(dx, dy, dz, d2);
     const int dst = cursor[t]++;
     packed[dst] = s;
     tileRaw[dst] = i;
-    m_starApparent[dst] = std::min(s.peak10 * 100.0f / std::max(d2, 0.25f), StarCap);
+    m_starApparent[dst] = std::min(s.peak10 * 100.0f / std::max(d2, 1e-8f), StarCap);
     if (i == baked::Supergiant) m_supergiantRow = dst;
     if (t > 0)
     {
@@ -1044,6 +1082,7 @@ void Renderer::UpdateStarTiles(const Vec3& eye, bool deep)
   glBindBuffer(GL_ARRAY_BUFFER, 0);
   m_starCacheEye = eye;
   m_starCacheDeep = deep;
+  m_starCacheCentral = central;
   m_starCacheValid = true;
 }
 
@@ -1388,7 +1427,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     DropTarget(m_toned);
 
   // Lazy stop asset lifecycle: load active stop assets on demand and release inactive ones immediately.
-  if (frame.planet.count > 0) { if (!EnsurePlanetAssets()) return false; } else DropPlanetAssets();
+  if (frame.planet.count > 0) { if (!EnsurePlanetAssets(frame.planet.surface)) return false; } else DropPlanetAssets();
   if (frame.nebula.share > 0) { if (!EnsureNebulaAssets()) return false; } else DropNebulaAssets();
   if (frame.cluster.share > 0) { if (!EnsureClusterAssets()) return false; } else DropClusterAssets();
   if (frame.galaxy.gain > 0 || frame.galaxy.far > 0) { if (!EnsureGalaxyAssets()) return false; } else DropGalaxyAssets();
@@ -1397,7 +1436,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   // Exposure. The light meter of a frame is read two frames later, so the read never waits for the GPU.
   const unsigned slot = m_frames % 2;
   bool metered = false;
-  if (m_frames >= 2)
+  if (!frame.fixedExposure && frame.fade > 0 && m_frames >= 2)
   {
     glBindBuffer(GL_PIXEL_PACK_BUFFER, m_reads[slot]);
     if (const void* bytes = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, 4, GL_MAP_READ_BIT))
@@ -1409,7 +1448,8 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     }
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
   }
-  m_exposure = NextExposure(m_exposure, metered ? m_mean : frame.target, frame.target, frame.limit, seconds);
+  const float mean = frame.fade <= 0 ? 0.0f : (metered ? m_mean : frame.target);
+  m_exposure = frame.fixedExposure ? frame.limit : NextExposure(m_exposure, mean, frame.target, frame.limit, seconds);
 
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_SCISSOR_TEST);
@@ -1502,14 +1542,14 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     const float invA = 1.0f / aspect;
     const auto toCam = [&](const Vec3& p) { return Vec3{Dot(p, frame.right), Dot(p, frame.up), Dot(p, frame.forward)}; };
     struct Ndc2 { float x, y; };
-    std::vector<Ndc2> hull;
-    hull.reserve(96);
-    std::vector<Ndc2> spine;
-    spine.reserve(24);
-    bool insideCone = false;
+    // Two jet halves, two endpoints per segment, four corners per cross section.
     constexpr int Segs = 12;
+    std::array<Ndc2, 2 * 2 * Segs * 4> hull;
+    std::array<Ndc2, 2 * 2 * Segs> spine;
+    int hullCount = 0, spineCount = 0;
+    bool insideCone = false;
     const float segStep = (maxAlong - 6.0f) / Segs;
-    const auto addClippedEdge = [&](const Vec3& ca, const Vec3& cb, std::vector<Ndc2>& out)
+    const auto addClippedEdge = [&](const Vec3& ca, const Vec3& cb, auto& out, int& count)
     {
       constexpr float NearZ = 0.25f;
       if (ca.z < NearZ && cb.z < NearZ) return;
@@ -1524,8 +1564,8 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
         const float t = (NearZ - p1.z) / (p0.z - p1.z);
         p1 = {p1.x + (p0.x - p1.x) * t, p1.y + (p0.y - p1.y) * t, NearZ};
       }
-      out.push_back({(p0.x / p0.z) / tanX * aspect, (p0.y / p0.z) / tanY});
-      out.push_back({(p1.x / p1.z) / tanX * aspect, (p1.y / p1.z) / tanY});
+      out[count++] = {(p0.x / p0.z) / tanX * aspect, (p0.y / p0.z) / tanY};
+      out[count++] = {(p1.x / p1.z) / tanX * aspect, (p1.y / p1.z) / tanY};
     };
     for (int side = sideStart; side <= sideEnd; side += 2)
     {
@@ -1553,8 +1593,8 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
         };
         if (hasPrev)
         {
-          addClippedEdge(prevCenter, cCenter, spine);
-          for (int k = 0; k < 4; ++k) addClippedEdge(prevCorners[k], corners[k], hull);
+          addClippedEdge(prevCenter, cCenter, spine, spineCount);
+          for (int k = 0; k < 4; ++k) addClippedEdge(prevCorners[k], corners[k], hull, hullCount);
         }
         prevCenter = cCenter;
         for (int k = 0; k < 4; ++k) prevCorners[k] = corners[k];
@@ -1562,7 +1602,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
       }
       if (insideCone) break;
     }
-    if (!insideCone && hull.empty()) return true;
+    if (!insideCone && hullCount == 0) return true;
     looking(m_beam);
     vec3(m_beam, "uHolePlace", holePlace);
     vec3(m_beam, "uAxis", hole.normal);
@@ -1574,15 +1614,16 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
       return true;
     }
     // Orient bounding rectangle along the projected jet spine and clip to screen extent.
-    float dx = spine.size() >= 2 ? (spine.back().x - spine.front().x) : 1.0f;
-    float dy = spine.size() >= 2 ? (spine.back().y - spine.front().y) : 0.0f;
+    float dx = spineCount >= 2 ? (spine[spineCount - 1].x - spine.front().x) : 1.0f;
+    float dy = spineCount >= 2 ? (spine[spineCount - 1].y - spine.front().y) : 0.0f;
     const float len = std::sqrt(dx * dx + dy * dy);
     const float ux = len > 1e-5f ? dx / len : 1.0f, uy = len > 1e-5f ? dy / len : 0.0f;
     const float vx = -uy, vy = ux;
     float uMin = 1e9f, uMax = -1e9f, vMin = 1e9f, vMax = -1e9f;
     float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
-    for (const Ndc2& p : hull)
+    for (int i = 0; i < hullCount; ++i)
     {
+      const Ndc2& p = hull[i];
       minX = std::min(minX, p.x); maxX = std::max(maxX, p.x);
       minY = std::min(minY, p.y); maxY = std::max(maxY, p.y);
       const float pu = p.x * ux + p.y * uy, pv = p.x * vx + p.y * vy;
@@ -1624,7 +1665,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     glUseProgram(0);
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE_MINUS_DST_ALPHA, GL_ONE);
     m_mean = 0;
-    ++m_frames;
+    m_frames = 0;  // No meter write during the seam. Wait for two fresh frames after the gap.
     return true;
   }
 
@@ -1770,6 +1811,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
         vec3(m_nebula, "uEye", nebula.eye);
         const float turn[9] = {nebula.x.x, nebula.y.x, nebula.z.x, nebula.x.y, nebula.y.y, nebula.z.y, nebula.x.z, nebula.y.z, nebula.z.z};
         glUniformMatrix3fv(At(m_nebula, "uTurn"), 1, GL_FALSE, turn);
+        glUniform1f(At(m_nebula, "uShare"), nebula.share);
         glUniform4f(At(m_nebula, "uLook"), NebulaGain * frame.fade * nebula.share, NebulaDust, baked::NebulaExtMax, NebulaSteps);
         glUniform4f(At(m_nebula, "uAtlas"), baked::NebulaHalf, 1.0f / baked::NebulaAtlas[0], 1.0f / baked::NebulaAtlas[1], 1.0f / baked::NebulaAtlas[2]);
         glUniform2f(At(m_nebula, "uScale"), 255.0f / baked::NebulaScaleStep, baked::NebulaScaleBias / baked::NebulaScaleStep);
@@ -1782,7 +1824,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
         UpdateClusterLight(cluster);
         looking(m_dust);
         vec3(m_dust, "uEye", cluster.eye);
-        glUniform4f(At(m_dust, "uLook"), DustGain * frame.fade * cluster.share, m_lightMax, 0.0f, DustSteps);
+        glUniform4f(At(m_dust, "uLook"), DustGain * frame.fade * cluster.share, m_lightMax, cluster.share, DustSteps);
         glUniform3fv(At(m_dust, "uShine"), 1, DustShine);
         glUniform4f(At(m_dust, "uAtlas"), baked::ClusterHalf, 1.0f / baked::ClusterAtlas[0], 1.0f / baked::ClusterAtlas[1], 1.0f / baked::ClusterAtlas[2]);
         Bind(At(m_dust, "uInd"), 0, GL_TEXTURE_3D, m_clusterInd);
@@ -1883,6 +1925,9 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   else
     glClear(GL_COLOR_BUFFER_BIT);
 
+  const bool central = frame.nucleus > 0;
+  const unsigned skyMap = central ? m_bulge : m_cube;
+  const float skyGain = baked::SkyMax * frame.sky * (central ? .56f + .44f * frame.nucleus : 1);
   // 1. The far sky, bent round the hole (polar vertex mesh when hole is in view, plain cubemap when unlensed).
   if (frame.sky > 0)
   {
@@ -1908,8 +1953,8 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
           glUniform4f(At(m_skyMesh, "uFrame"), static_cast<float>(m_camera.radius), static_cast<float>(m_camera.beta),
                       static_cast<float>(m_camera.w), static_cast<float>(m_camera.gamma));
           glUniform4f(At(m_skyMesh, "uLens"), m_shadow, logFirst, 1.0f / (std::log(Pi - m_shadow) - logFirst), logMeshSpan);
-          glUniform2f(At(m_skyMesh, "uGain"), baked::SkyMax * frame.sky, frame.fade);
-          Bind(At(m_skyMesh, "uSky"), 0, GL_TEXTURE_CUBE_MAP, m_cube);
+          glUniform2f(At(m_skyMesh, "uGain"), skyGain, frame.fade);
+          Bind(At(m_skyMesh, "uSky"), 0, GL_TEXTURE_CUBE_MAP, skyMap);
           Bind(At(m_skyMesh, "uBend"), 1, GL_TEXTURE_2D, m_bend);
           glBindBuffer(GL_ARRAY_BUFFER, m_skyMeshVbo);
           glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
@@ -1923,8 +1968,8 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
         if (!EnsureProgram(m_sky, shader::ScreenVert, shader::LensSkyFrag)) return false;
         looking(m_sky);
         glUniform4f(At(m_sky, "uLens"), m_shadow, std::log(m_first), 1 / (std::log(Pi - m_shadow) - std::log(m_first)), 1);
-        glUniform2f(At(m_sky, "uGain"), baked::SkyMax * frame.sky, frame.fade);
-        Bind(At(m_sky, "uSky"), 0, GL_TEXTURE_CUBE_MAP, m_cube);
+        glUniform2f(At(m_sky, "uGain"), skyGain, frame.fade);
+        Bind(At(m_sky, "uSky"), 0, GL_TEXTURE_CUBE_MAP, skyMap);
         Bind(At(m_sky, "uBend"), 1, GL_TEXTURE_2D, m_bend);
         Quad();
       }
@@ -1934,8 +1979,8 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
       glUseProgram(m_skyPlain);
       glUniformMatrix3fv(At(m_skyPlain, "uCamera"), 1, GL_FALSE, camera);
       glUniform2f(At(m_skyPlain, "uTan"), tanX, tanY);
-      glUniform2f(At(m_skyPlain, "uGain"), baked::SkyMax * frame.sky, frame.fade);
-      Bind(At(m_skyPlain, "uSky"), 0, GL_TEXTURE_CUBE_MAP, m_cube);
+      glUniform2f(At(m_skyPlain, "uGain"), skyGain, frame.fade);
+      Bind(At(m_skyPlain, "uSky"), 0, GL_TEXTURE_CUBE_MAP, skyMap);
       Quad();
     }
     glActiveTexture(GL_TEXTURE0);
@@ -1960,7 +2005,8 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     const Vec3 gr = toGal(gp.right), gu = toGal(gp.up), gf = toGal(gp.forward);
     const float cView[9] = {gr.x / gp.tanX, gu.x / gp.tanY, gf.x, gr.y / gp.tanX, gu.y / gp.tanY, gf.y, gr.z / gp.tanX, gu.z / gp.tanY, gf.z};
     glUniformMatrix3fv(At(m_galaxyReproj, "uCacheView"), 1, GL_FALSE, cView);
-    glUniform1f(At(m_galaxyReproj, "uGain"), frame.fade * galaxy.gain);
+    // The sky and galaxy share the same style and exposure gain. Only the handover changes opacity.
+    glUniform2f(At(m_galaxyReproj, "uGain"), frame.fade * galaxy.gain, galaxy.gain / (frame.sky + galaxy.gain));
     Bind(At(m_galaxyReproj, "uGalTex"), 0, GL_TEXTURE_2D, m_gal[m_galFront].texture);
     glBindBuffer(GL_ARRAY_BUFFER, m_galMeshVbo);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
@@ -1970,17 +2016,18 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     glBindTexture(GL_TEXTURE_2D, 0);
   }
 
-  // 2. The stars, each at a place in space, as additive points. 385 angular tiles give tight frustum & lens culling.
+  // 2. The stars, each at a place in space, as additive points. Angular tiles bound the field of view and lens gain.
   if (frame.stars > 0 && frame.fade > 0)
   {
     if (lens && !EnsureProgram(m_field, shader::FieldVert, shader::PointsFrag)) return false;
-    UpdateStarTiles(frame.eye, settings.deep);
+    const Vec3 eye = central ? frame.nuclearEye : frame.eye;
+    UpdateStarTiles(central ? Vec3{} : eye, settings.deep, central);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE);
     const unsigned starProg = lens ? m_field : m_fieldPlain;
     glUseProgram(starProg);
-    vec3(starProg, "uEye", frame.eye);
-    glUniform3f(At(starProg, "uCap"), StarCap, ClusterCap, static_cast<float>(baked::ClusterMembers));
+    vec3(starProg, "uEye", eye);
+    glUniform3f(At(starProg, "uCap"), StarCap, ClusterCap, central ? 0.f : static_cast<float>(baked::ClusterMembers));
     glUniform2f(At(starProg, "uHide"), static_cast<float>(m_supergiantRow), frame.star.disc);
     if (lens)
     {
@@ -2002,20 +2049,21 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     if (lens) vec3(m_field, "uHole", toHole);
     glUniform1f(At(starProg, "uPixel"), pixel);
     glUniform1f(At(starProg, "uSeen"), effSeen);
-    const float starGain = frame.fade * frame.stars;
-    const Vec3 driftVec{frame.eye.x - m_starCacheEye.x, frame.eye.y - m_starCacheEye.y, frame.eye.z - m_starCacheEye.z};
+    const float starGain = frame.fade * frame.stars * (central ? .36f + .64f * frame.nucleus : 1);
+    const int coreCount = settings.deep ? baked::CoreStars : baked::CoreStars / 4;
+    const Vec3 driftVec = eye - m_starCacheEye;
     const float drift = std::sqrt(Dot(driftVec, driftVec));
     const float fovX = std::atan(tanX), fovY = std::atan(tanY), fovDiag = std::atan(std::sqrt(tanX * tanX + tanY * tanY));
     const auto drawTilePrefix = [&](int t, float gainBound)
     {
       const StarTile& tile = m_starTiles[t];
       if (tile.count <= 0) return;
-      if (t == 0)
+      if (t == 0 || drift >= tile.minDist)
       {
         glDrawArrays(GL_POINTS, tile.start, tile.count);
         return;
       }
-      const float driftScale = tile.minDist / std::max(tile.minDist - drift, 0.5f);
+      const float driftScale = tile.minDist / (tile.minDist - drift);
       const float denom = driftScale * driftScale * starGain * gainBound;
       if (denom <= 1e-12f) return;
       const float minApp = effSeen / denom;
@@ -2025,7 +2073,15 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
       const int vis = static_cast<int>(std::upper_bound(begin, end, minApp, std::greater<float>()) - begin);
       if (vis > 0) glDrawArrays(GL_POINTS, tile.start, vis);
     };
-    if (!lens)
+    if (central && drift > .002f)
+    {
+      for (int pass = 0; pass <= static_cast<int>(lens); ++pass)
+      {
+        glUniform4f(At(starProg, "uPass"), static_cast<float>(pass), starGain, m_shadow, lens ? 1.f : 0.f);
+        glDrawArrays(GL_POINTS, 0, coreCount);
+      }
+    }
+    else if (!lens)
     {
       const float cosX = 1 / std::sqrt(1 + tanX * tanX), sinX = tanX * cosX;
       const float cosY = 1 / std::sqrt(1 + tanY * tanY), sinY = tanY * cosY;
@@ -2278,7 +2334,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     looking(m_globe);
     glUniform4f(At(m_globe, "uSun"), planet.star.x, planet.star.y, planet.star.z, planet.starLight);
-    glUniform3fv(At(m_globe, "uSunColour"), 1, SunColour.data());
+    glUniform3fv(At(m_globe, "uSunColour"), 1, planet.colour.data());
     Bind(At(m_globe, "uRings"), 1, GL_TEXTURE_2D, m_ringMap);
     glEnable(GL_SCISSOR_TEST);
     for (int i = 0; i < planet.count; ++i)
@@ -2457,24 +2513,27 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   Quad();
 
   // 11. The light meter: exact 32x32 -> 8x8 -> 1x1 mean without glGenerateMipmap.
-  glUseProgram(m_tone);
-  Bind(At(m_tone, "uScene"), 0, GL_TEXTURE_2D, m_down8.texture);
-  Bind(At(m_tone, "uGlow"), 1, GL_TEXTURE_2D, m_glow[0][1].texture);
-  bindDiscard(m_meter);
-  glUniform3f(At(m_tone, "uTone"), m_exposure, 0, 1);
-  Quad();
-  glUseProgram(m_down4);
-  bindDiscard(m_meter8);
-  glUniform2f(At(m_down4, "uOffset"), 1.0f / MeterSize, 1.0f / MeterSize);
-  Bind(At(m_down4, "uSource"), 0, GL_TEXTURE_2D, m_meter.texture);
-  Quad();
-  glUseProgram(m_pack);
-  Bind(At(m_pack, "uSource"), 0, GL_TEXTURE_2D, m_meter8.texture);
-  bindDiscard(m_packed);
-  Quad();
-  glBindBuffer(GL_PIXEL_PACK_BUFFER, m_reads[slot]);
-  glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-  glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+  if (!frame.fixedExposure)
+  {
+    glUseProgram(m_tone);
+    Bind(At(m_tone, "uScene"), 0, GL_TEXTURE_2D, m_down8.texture);
+    Bind(At(m_tone, "uGlow"), 1, GL_TEXTURE_2D, m_glow[0][1].texture);
+    bindDiscard(m_meter);
+    glUniform3f(At(m_tone, "uTone"), m_exposure, 0, 1);
+    Quad();
+    glUseProgram(m_down4);
+    bindDiscard(m_meter8);
+    glUniform2f(At(m_down4, "uOffset"), 1.0f / MeterSize, 1.0f / MeterSize);
+    Bind(At(m_down4, "uSource"), 0, GL_TEXTURE_2D, m_meter.texture);
+    Quad();
+    glUseProgram(m_pack);
+    Bind(At(m_pack, "uSource"), 0, GL_TEXTURE_2D, m_meter8.texture);
+    bindDiscard(m_packed);
+    Quad();
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, m_reads[slot]);
+    glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+  }
 
   // 12. Glow, exposure and display curve: direct at 1080p, or 1080p dithered RGBA8 target + hardware bilinear blit to 4K.
   if (needUpscale)
@@ -2517,7 +2576,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
   }
   glUseProgram(0);
   glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE_MINUS_DST_ALPHA, GL_ONE);
-  ++m_frames;
+  m_frames = frame.fixedExposure ? 0 : m_frames + 1;
   return true;
 }
 }

@@ -55,6 +55,7 @@ constexpr float PointShare = 2.0f / 3 * Pi / 1.635f;
 // Reflectance of the planet with the rings as one point, by colour: the point then holds the light of the small
 // disc. Measured from the disc pass at the phase angle of the leave, 52 degrees. A moon takes the mean of the moon map.
 constexpr std::array<float, 3> PlanetPoint{0.725f, 0.632f, 0.453f};
+constexpr std::array<float, 3> JupiterPoint{.66f, .51f, .42f};
 constexpr float MoonAlbedo = 0.52f;
 
 // ---- The nebula. The stars of the star group in the frame of the cloud: place in nebula radii, then the light
@@ -205,8 +206,15 @@ Story StoryImpl(double seconds, const Settings& settings, bool withBodies)
       {
         const float at = cloud + ((j + Hash(j, 21)) / (Puffs / 2) - 1) * (0.03f + 0.2f * Smooth(0.1f, 0.8f, cloud));
         const float glow = Smooth(0.0f, 0.06f, at) * (1 - Smooth(0.9f, 1.0f, at));
-        add(Infall(from, axis, 9 + 14 * Hash(j, 22), 1.4f, at) + Normal * ((Hash(j, 23) - 0.5f) * 6 * (1 - at)),
-            (tint * 0.6f + Vec3{0.4f, 0.4f, 0.4f}) * (3.2f / Puffs * glow), 10.0f);
+        // A diffuse envelope surrounds three narrower streams. Keep each parcel on the same path over time.
+        const int strand = j % 5;
+        const bool diffuse = strand >= 3;
+        const float width = diffuse ? 8.5f + 3 * Hash(j, 24) : 3 + 2.5f * Hash(j, 24);
+        const float radius = diffuse ? 9 + 14 * Hash(j, 22) : 11 + 4.5f * strand + 1.7f * Hash(j, 22);
+        const float height = diffuse ? 8 * (Hash(j, 23) - .5f) : (strand - 1) * 2 + 1.2f * (Hash(j, 23) - .5f);
+        const float density = diffuse ? 1.7f : 5.5f + 7 * Hash(j / 13, 25);
+        add(Infall(from, axis, radius, 1.4f, at) + Normal * (height * (1 - at)),
+            (tint * .75f + Vec3{.25f, .25f, .25f}) * (density / Puffs * glow), width);
       }
     }
   }
@@ -285,28 +293,28 @@ Vec3d MoonAt(int moon, double hour)
 // How close the line from `from` along `direction` passes the centre of the planet, in planet radii, with the
 // polar axis stretched so that the globe is a unit sphere. `along` is the way to that closest point; a negative
 // value means that the planet lies behind.
-double Miss(const Vec3d& from, const Vec3d& direction, double& along)
+double Miss(const Stop& planet, const Vec3d& from, const Vec3d& direction, double& along)
 {
-  const Stop& planet = Planet();
-  const double stretch = 1 / baked::PlanetPolar - 1;
+  const double polar = planet.object == Object::Jupiter ? .935 : baked::PlanetPolar;
+  const double stretch = 1 / polar - 1;
   const Vec3d c = from + planet.axis * (stretch * Dot(from, planet.axis)), s = Unit(direction + planet.axis * (stretch * Dot(direction, planet.axis)));
   along = -Dot(c, s);
   return Length(c + s * along);
 }
 
-float SunShare(const Vec3d& camera)
+float SolarVisibility(const Stop& planet, const Vec3d& camera)
 {
-  const Stop& planet = Planet();
   const Vec3d star = Unit(planet.place * -1.0);
   double share = 1, along;
-  const double miss = Miss(camera, star, along);
+  const double miss = Miss(planet, camera, star, along);
   if (along > 0)
   {
     // The limb covers the disc of the Sun over the angular radius of the Sun at the distance of the limb.
-    const double width = SunAngle * along;
+    const double width = SunAngle * Length(Planet().place) / Length(planet.place) * along;
     share = std::clamp((miss - 1 + width) / (2 * width), 0.0, 1.0);
     share = share * share * (3 - 2 * share);
   }
+  if (planet.object == Object::Jupiter) return static_cast<float>(share);
   // The rings: the line to the Sun crosses the ring plane once.
   const double sine = Dot(star, planet.axis), reach = -Dot(camera, planet.axis) / sine;
   if (reach > 0)
@@ -322,6 +330,8 @@ float SunShare(const Vec3d& camera)
   }
   return static_cast<float>(share);
 }
+
+float SunShare(const Vec3d& camera) { return SolarVisibility(Planet(), camera); }
 
 int PointsOf(const Story& story, const Vec3& camera, bool hovers, std::array<Point, MaxBodies>& points)
 {
@@ -386,6 +396,122 @@ float NextExposure(float exposure, float mean, float target, float limit, float 
   return std::clamp(exposure * factor, ExposureFloor, std::min(limit, ExposureCap));
 }
 
+static void FlowAt(HoleView& hole, double hour, bool ambient)
+{
+  // Two flow phases wind the gas by Kepler shear, then fade out and start again at a new azimuth.
+  for (int k = 0; k < 2; ++k)
+  {
+    const double at = ambient ? hour / FlowSeconds + 0.5 * k : 0.5 + 0.5 * k;
+    const double cycle = std::floor(at);
+    const float s = static_cast<float>(at - cycle);
+    hole.flow[k].turns = (s - 0.5f) * FlowSeconds * DiskRate / (2 * Pi);
+    const double offset = cycle * 0.61803398875 + 0.37 * k;
+    hole.flow[k].offset = static_cast<float>(offset - std::floor(offset));
+    hole.flow[k].weight = 1 - std::fabs(2 * s - 1);
+  }
+  const float w0 = hole.flow[0].weight, w1 = hole.flow[1].weight;
+  hole.flow[0].contrast = hole.flow[1].contrast = 1 / std::sqrt(w0 * w0 + w1 * w1);
+}
+
+// Onsets heat small parcels of gas. Sound never changes the camera or the light paths.
+void MusicResponse::Advance(const StarlightAudio& audio, float dt)
+{
+  const auto follow = [dt](float& value, float target, float seconds)
+  {
+    value += (target - value) * (1 - std::exp(-dt / seconds));
+  };
+  for (auto& flare : m_flares) flare.age += dt;
+  const float onset = std::clamp((audio.bass - m_floor - .085f) * 6, 0.f, 1.f);
+  follow(m_floor, audio.bass, .33f);
+  follow(m_beat, 0, .21f);
+  follow(m_body, audio.loudness, .42f);
+  follow(m_spark, 0, .116f);
+  // A sharp rise in a sustained bass line can fall below the full-band onset detector.
+  const float hit = audio.bassSerial != m_bass ? audio.bassHit : 0;
+  m_bass = audio.bassSerial;
+  if (m_flares[m_slot].age > .32f && (hit > .2f || (onset > .25f && audio.bass > .76f)))
+  {
+    m_beat = std::max({.58f, hit, onset});
+    m_slot = (m_slot + 1) % m_flares.size();
+    const float phase = .17f + .381966f * (m_count % 1024) + .095f * Hash(m_count, 52);
+    m_flares[m_slot] = {0, 9.5f + 7 * Hash(m_count, 51), phase - std::floor(phase), m_beat};
+    ++m_count;
+  }
+  const float treble = audio.high * audio.high;
+  if (audio.transientSerial != m_transient)
+    m_spark = std::max(m_spark, audio.transientHit * treble);
+  m_transient = audio.transientSerial;
+  follow(m_jet, m_spark + .42f * treble, .058f);
+  m_intensity = audio.intensity;
+}
+
+void MusicResponse::Apply(Frame& frame) const
+{
+  if (frame.fade <= 0) return;
+  const float lift = m_intensity * (.07f * m_body + .09f * m_beat);
+  frame.planet.starLight *= 1 + lift;
+  frame.nebula.share *= 1 + lift;
+  frame.cluster.share *= 1 + lift;
+  frame.galaxy.gain *= 1 + lift;
+  HoleView& hole = frame.hole;
+  if (hole.radius == 0)
+  {
+    frame.stars *= 1 + lift;
+    return;
+  }
+  if (hole.disk <= 0) return;
+  const float strength = m_intensity * hole.disk;
+  hole.activity += strength * (.40f * m_body + .14f * m_beat);
+  for (unsigned n = 0; n < m_flares.size() && hole.spotCount < 4; ++n)
+  {
+    const Flare& flare = m_flares[(m_slot + m_flares.size() - n) % m_flares.size()];
+    if (flare.age >= 1.28f) continue;
+    const float phase = flare.phase - flare.age * DiskRate * std::pow(flare.radius, -1.5f) / (2 * Pi);
+    const float gain = (1 - std::exp(-flare.age / .044f)) * std::exp(-flare.age / .49f) *
+                       (1 - Smooth(1, 1.28f, flare.age)) * 12 * flare.strength * strength;
+    hole.spots[hole.spotCount++] = {phase - std::floor(phase), flare.radius, gain, 1.7f + .56f * flare.age};
+  }
+  const float jet = strength * (4.1f * m_jet + .56f * m_beat + .04f * m_body) *
+                    Smooth(BodyRange, BodyRange + 6, static_cast<float>(hole.radius));
+  if (jet > .001f && jet > hole.jet)
+  {
+    hole.jet = jet;
+    hole.jetFront = 38 + 34 * std::min(m_flares[m_slot].age, 1.f);
+  }
+}
+
+// A continuous music orbit never enters the disk, the fall or the black seam.
+Frame Scene::Orbit(double seconds) const
+{
+  Frame frame{};
+  const double time = seconds + m_start;
+  const double azimuth = std::remainder(time * .0085, 2 * Pi);
+  const double elevation = .29 + .17 * std::sin(time * .019);
+  const Vec3 across = Turn(Disk().node, Disk().side, static_cast<float>(azimuth));
+  const Vec3 away = Turn(across, Disk().normal, static_cast<float>(elevation));
+  HoleView& hole = frame.hole;
+  hole.radius = 95 + 22 * std::cos(time * .027);
+  hole.direction = away * -1;
+  hole.speed = Falling(hole.radius, 0).w;
+  hole.x = Disk().node, hole.y = Disk().side, hole.normal = Disk().normal;
+  FlowAt(hole, time, true);
+  frame.nucleus = 1;
+  frame.nuclearEye = away * static_cast<float>(hole.radius * MassParsec);
+  frame.eye = Narrow(StopOf(Object::Hole).place) + frame.nuclearEye;
+  const Vec3 right = Unit(Cross(hole.direction, hole.normal));
+  const Vec3 up = Cross(right, hole.direction);
+  const float dx = (GlideAt(HoleX, m_phase[0], seconds) - 960) * .56f / baked::Focal;
+  const float dy = (GlideAt(HoleY, m_phase[1], seconds) - 540) * .52f / baked::Focal;
+  frame.forward = Unit(hole.direction - right * dx + up * dy);
+  frame.right = Unit(Cross(frame.forward, up));
+  frame.up = Cross(frame.right, frame.forward);
+  // A fixed exposure preserves bass pulses without pumping the stellar background.
+  hole.activity = .80f;
+  frame.limit = .65f;
+  frame.fixedExposure = true;
+  return frame;
+}
+
 Scene::Scene(std::uint32_t seed, const Settings& settings) : m_settings(settings)
 {
   std::mt19937 rng(seed);
@@ -423,6 +549,14 @@ Frame Scene::At(double seconds) const
   const Stop& galaxy = StopOf(Object::Galaxy);
   const Handover handover = HandoverAt(static_cast<float>(std::fabs(Dot(pose.eye, galaxy.axis))));
   const float style = m_settings.deep ? 1.0f : 0.35f;
+  // Exchange both sky sources above the plane, while the resolved fields have zero gain.
+  const Vec3d offset = pose.eye - galaxy.place;
+  const float distance = static_cast<float>(Length(offset));
+  if (distance < 6200)
+  {
+    frame.nucleus = .2f * (1 - Smooth(3500, 6200, distance)) + .8f * (1 - Smooth(-2, std::log(3500.f), std::log(std::max(distance, .01f))));
+    frame.nuclearEye = StopAt(pose.stop).object == Object::Hole ? Narrow(pose.away * (pose.range * MassParsec)) : Narrow(offset);
+  }
   frame.sky = style * handover.sky * handover.open;
   frame.stars = handover.stars * handover.open;
   frame.target = 0.045f - 0.015f * (1 - handover.sky);
@@ -444,13 +578,15 @@ Frame Scene::At(double seconds) const
   };
 
   // ---- The Sun: a point of light at the origin, with a soft glow.
-  const Stop& planet = Planet();
+  const Stop& focus = StopAt(pose.stop);
+  const bool jupiter = focus.object == Object::Jupiter, proxima = focus.object == Object::Proxima;
   const double sunRange = Length(pose.eye);
   if (sunRange < SunFar)
   {
     const float range = static_cast<float>(sunRange);
     const float light = std::min(SunLight / std::max(range * range, 1e-12f), SunCap) * (1 - Smooth(0.7f * SunFar, SunFar, range))
-                        * SunShare((pose.eye - planet.place) * (1 / planet.unit));
+                        * (jupiter ? SolarVisibility(focus, pose.away * pose.range)
+                                   : SunShare((pose.eye - Planet().place) * (1 / Planet().unit)));
     if (light > 0)
     {
       const Vec3 toward = Narrow(Unit(pose.eye * -1.0)), colour{SunColour[0], SunColour[1], SunColour[2]};
@@ -459,15 +595,48 @@ Frame Scene::At(double seconds) const
     }
   }
 
-  // ---- The ringed planet and the moons, while the camera relates to the planet.
-  if (StopAt(pose.stop).object == Object::Planet)
+  // A planet below the disc threshold still reflects light, even while the camera visits a neighbour.
+  const auto reflection = [&](const Vec3d& away, const Vec3d& star, const std::array<float, 3>& albedo,
+                              const std::array<float, 3>& colour, float area)
   {
+    const double cosine = std::clamp(-Dot(Unit(away), star), -1.0, 1.0), angle = std::acos(cosine);
+    const float phase = static_cast<float>((std::sin(angle) + (Pi - angle) * cosine) / Pi);
+    const float light = std::clamp(PointShare * phase * area, 0.f, PointCap);
+    free(Narrow(Unit(away)), Vec3{colour[0] * albedo[0], colour[1] * albedo[1], colour[2] * albedo[2]} * light, 0);
+  };
+  if (jupiter || focus.object == Object::Planet)
+  {
+    const Stop& other = jupiter ? Planet() : StopOf(Object::Jupiter);
+    const Vec3d away = other.place - pose.eye;
+    const float pixels = static_cast<float>(baked::Focal * other.unit / Length(away));
+    if (pixels > .02f)
+      reflection(away, Unit(other.place * -1.0), jupiter ? PlanetPoint : JupiterPoint, SunColour, pixels * pixels);
+  }
+  // Proxima Centauri lies below the catalogue limit. Model the orbit at 0.0485 AU and the red dwarf at 0.154 solar radii.
+  const Stop& world = StopOf(Object::Proxima);
+  const Vec3d dwarf = world.place + world.node * 2.35e-7 - pose.eye;
+  const double dwarfDistance = Length(dwarf);
+  if (dwarfDistance < 6)
+  {
+    const float light = static_cast<float>(std::min(120.0, .009 / (dwarfDistance * dwarfDistance))) *
+                        (1 - Smooth(4, 6, static_cast<float>(dwarfDistance)));
+    const float size = static_cast<float>(baked::Focal * 3.47e-9 / dwarfDistance);
+    free(Narrow(Unit(dwarf)), Vec3{1, .42f, .19f} * light, size * .36f);
+  }
+
+  // ---- Nearby worlds share the same disc, phase, point and moon occlusion model.
+  if (focus.object == Object::Planet || jupiter || proxima)
+  {
+    const Stop& planet = focus;
     PlanetView& view = frame.planet;
-    const Vec3d star = Unit(planet.place * -1.0), fromPlanet = (pose.eye - planet.place) * (1 / planet.unit);
+    const Vec3d star = proxima ? planet.node : Unit(planet.place * -1.0);
+    const Vec3d fromPlanet = pose.away * pose.range;
+    view.surface = jupiter ? Surface::Jupiter : proxima ? Surface::Proxima : Surface::Saturn;
+    if (proxima) view.colour = {1, .55f, .31f};
     view.star = Narrow(star);
     // The planet turns prograde round the axis. Each hour starts from the same face.
     const double sinceSeam = hour - std::floor(hour / HourSeconds) * HourSeconds;
-    const double day = sinceSeam * PlanetLapse / (PlanetDayHours * 3600), spin = 2 * 3.14159265358979323846 * (day - std::floor(day));
+    const double day = proxima ? 0 : sinceSeam * PlanetLapse / ((jupiter ? 9.925 : PlanetDayHours) * 3600), spin = 2 * 3.14159265358979323846 * (day - std::floor(day));
     const Vec3d prime = planet.node * std::cos(spin) + Cross(planet.axis, planet.node) * std::sin(spin);
     struct Body { Globe globe; double distance; };
     std::array<Body, MaxGlobes> bodies;
@@ -491,21 +660,31 @@ Frame Scene::At(double seconds) const
       }
       // A globe behind the planet shows no point of light.
       double along;
-      const bool behind = radius < 1 && Miss(fromPlanet, away, along) < 1 && along > 0 && Dot(away, fromPlanet * -1.0) > Dot(fromPlanet, fromPlanet);
+      const bool behind = radius < 1 && Miss(planet, fromPlanet, away, along) < 1 && along > 0 && Dot(away, fromPlanet * -1.0) > Dot(fromPlanet, fromPlanet);
       if (globe.disc < 1 && pixels > 0.02f && !behind)
       {
         // The share that the disc does not draw: one point with the light of the lit part of the globe.
-        const double cosine = std::clamp(Dot(Unit(away * -1.0), star), -1.0, 1.0), angle = std::acos(cosine);
-        const float phase = static_cast<float>((std::sin(angle) + (3.14159265358979323846 - angle) * cosine) / 3.14159265358979323846);
-        const float light = std::min(view.starLight * PointShare * phase * pixels * pixels * (1 - globe.disc), PointCap);
-        free(Narrow(Unit(away)), Vec3{SunColour[0] * albedo[0], SunColour[1] * albedo[1], SunColour[2] * albedo[2]} * light, 0);
+        reflection(away, star, albedo, view.colour, view.starLight * pixels * pixels * (1 - globe.disc));
       }
     };
     Globe globe;
     globe.axis = Narrow(planet.axis), globe.prime = Narrow(prime);
-    globe.polar = baked::PlanetPolar, globe.ringInner = baked::RingInner, globe.ringOuter = baked::RingOuter, globe.haze = 0.12f;
-    add(Vec3d{}, 1, globe, PlanetPoint);
-    for (int m = 0; m < MoonCount; ++m)
+    globe.haze = proxima ? .22f : .12f;
+    if (jupiter) globe.polar = .935f;
+    else if (!proxima) globe.polar = baked::PlanetPolar, globe.ringInner = baked::RingInner, globe.ringOuter = baked::RingOuter;
+    add(Vec3d{}, 1, globe, jupiter ? JupiterPoint :
+        proxima ? std::array<float, 3>{.39f, .34f, .31f} : PlanetPoint);
+    if (jupiter)
+    {
+      // Io orbits at 421,700 km in 1.769 Earth days.
+      const double angle = 2 * Pi * (sinceSeam * PlanetLapse / (1.769 * 86400) + .35);
+      const Vec3d place = (planet.node * std::cos(angle) + Cross(planet.axis, planet.node) * std::sin(angle)) * 5.899;
+      Globe io;
+      io.axis = Narrow(planet.axis), io.prime = Narrow(Unit(place * -1.0));
+      io.tint = {1, .76f, .35f}, io.moon = true;
+      add(place, .02548, io, {.61f, .46f, .22f});
+    }
+    if (focus.object == Object::Planet) for (int m = 0; m < MoonCount; ++m)
     {
       // A moon keeps one face to the planet.
       const Vec3d place = MoonAt(m, hour);
@@ -590,19 +769,7 @@ Frame Scene::At(double seconds) const
   hole.x = Disk().node, hole.y = Disk().side, hole.normal = Disk().normal;
   const float radius = static_cast<float>(pose.range);
   hole.disk = 1 - Smooth(std::log(DiskNear), std::log(DiskFar), std::log(radius));
-  // Two flow phases wind the gas by Kepler shear, then fade out and start again at a new azimuth.
-  for (int k = 0; k < 2; ++k)
-  {
-    const double at = m_settings.ambient ? hour / FlowSeconds + 0.5 * k : 0.5 + 0.5 * k;
-    const double cycle = std::floor(at);
-    const float s = static_cast<float>(at - cycle);
-    hole.flow[k].turns = (s - 0.5f) * FlowSeconds * DiskRate / (2 * Pi);
-    const double offset = cycle * 0.61803398875 + 0.37 * k;
-    hole.flow[k].offset = static_cast<float>(offset - std::floor(offset));
-    hole.flow[k].weight = 1 - std::fabs(2 * s - 1);
-  }
-  const float w0 = hole.flow[0].weight, w1 = hole.flow[1].weight;
-  hole.flow[0].contrast = hole.flow[1].contrast = 1 / std::sqrt(w0 * w0 + w1 * w1);
+  FlowAt(hole, hour, m_settings.ambient);
   if (hole.disk > 0)
   {
     const bool needBodies = pose.release == 0 && radius > BodyRange && radius < BodyFar;

@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <window>
   <backgroundcolor>FF000000</backgroundcolor>
-  <controls/>
+  <controls>
+    <control type="visualisation" id="2">
+      <left>0</left>
+      <top>0</top>
+      <width>1920</width>
+      <height>1080</height>
+      <visible>Player.HasAudio + !Player.Paused + String.IsEqual(Visualisation.Name,Starlight) + !Skin.HasSetting(Player.Visualiser.Disabled)</visible>
+    </control>
+  </controls>
 </window>

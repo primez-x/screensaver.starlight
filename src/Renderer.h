@@ -22,7 +22,7 @@ public:
   // Optional directory for caching compiled GLES program binaries (speeds up repeat activations).
   void SetCacheDir(const std::string& path) { m_cacheDir = path; }
   // Validates every baked data header and builds core GL objects; stop-specific assets and shaders load lazily.
-  bool Init(const std::string& dataFolder);
+  bool Init(const std::string& dataFolder, bool orbitOnly = false);
   // Draws into the rectangle (x, y, width, height) of the screen framebuffer. `seconds` is the time since
   // the frame before. False: the renderer cannot draw, and Error() names the cause.
   bool Draw(const Frame& frame, const Settings& settings, const ClockText& clock, float seconds, int x, int y, int width, int height);
@@ -51,10 +51,11 @@ private:
   void Blur(float stepX, float stepY, float sigma, float level);
   void DrawClock(const Frame& frame, const Settings& settings, const ClockText& clock, bool blackSeam = false);
   void UpdateClusterLight(const ClusterView& cluster);
-  void UpdateStarTiles(const Vec3& eye, bool deep);
+  void UpdateStarTiles(const Vec3& eye, bool deep, bool central);
   void Lens(const HoleView& hole, float pxRad);
   void Quad();
-  bool EnsurePlanetAssets();
+  bool EnsurePlanetAssets(Surface surface);
+  Surface m_surface = Surface::Saturn;
   void DropPlanetAssets();
   bool EnsureNebulaAssets();
   void DropNebulaAssets();
@@ -88,12 +89,13 @@ private:
   struct StarTile { int start = 0, count = 0; Vec3 dir{}; float halfAngle = 0, minDist = 12.0f, peakLight = 0; };
   struct RawStar { float x, y, z, peak10; unsigned short r, g, b, pad; };
   std::array<StarTile, StarTileCount> m_starTiles{};
-  std::vector<RawStar> m_starRaw;
+  std::vector<RawStar> m_starRaw, m_coreRaw;
   std::vector<unsigned char> m_starQuiet;
   std::vector<float> m_starApparent;
   int m_supergiantRow = 0;
   Vec3 m_starCacheEye{};
-  bool m_starCacheValid = false, m_starCacheDeep = true;
+  bool m_starCacheValid = false, m_starCacheDeep = true, m_starCacheCentral = false;
+  unsigned m_bulge = 0;
   unsigned m_cube = 0, m_noise = 0, m_atlas = 0, m_bend = 0, m_images = 0, m_geo = 0, m_phase = 0, m_bounds = 0, m_planetMap = 0, m_ringMap = 0, m_moonMap = 0;
   unsigned m_clouds = 0, m_nebulaInd = 0, m_nebulaBricks = 0, m_clusterInd = 0, m_clusterBricks = 0, m_clusterLight = 0;
   std::array<Lamp, ClusterLamps> m_lightLamps{};

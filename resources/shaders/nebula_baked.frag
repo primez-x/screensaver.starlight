@@ -11,6 +11,7 @@ uniform highp vec3 uEye;               // camera position from the nebula centre
 uniform highp mat3 uTurn;              // nebula orientation: sky direction to nebula direction
 uniform highp vec4 uLook;              // light gain, dust strength, extMax, march steps
 uniform highp vec4 uAtlas;             // half-size H, 1/atlasW, 1/atlasH, 1/atlasD
+uniform float uShare;
 uniform highp vec2 uScale;             // 255 / scaleStep, scaleBias / scaleStep
 in highp vec2 vNdc;
 out vec4 fragment;
@@ -60,5 +61,5 @@ void main()
     if (through.g < 0.01) break;
     i += 1.0;
   }
-  fragment = vec4(light, 1.0 - through.g);
+  fragment = vec4(light, uShare * (1.0 - through.g));
 }

@@ -13,7 +13,7 @@ namespace starlight
 inline constexpr double HourSeconds = 3600;
 inline constexpr double MassParsec = 1.91e-7;        // one hole mass in parsecs: a hole of four million Suns
 
-enum class Object { Planet, Nebula, Hole, Cluster, Galaxy, Star };
+enum class Object { Planet, Jupiter, Proxima, Cluster, Star, Nebula, Galaxy, Hole };
 struct Key
 {
   double time;                 // seconds on the hour
@@ -31,7 +31,7 @@ struct Stop
   const Key* keys;
   int count;
 };
-inline constexpr int StopCount = 9;
+inline constexpr int StopCount = 8;
 const Stop& StopAt(int index);
 // The fall through the horizon ends the hour. At FallStart the camera stands still FallFrom hole masses out. The
 // camera lets go over ReleaseSeconds and then falls freely. The fall is the true free fall of a hole of four

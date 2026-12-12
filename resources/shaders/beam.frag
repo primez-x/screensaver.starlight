@@ -25,7 +25,7 @@ void main()
   highp float width = 0.32 + 0.03 * along;
   float g2 = float(min(dot(gap, gap) / (2.0 * width * width), 40.0));
   float beam = exp2(-g2 * LOG2E) / (max(sqrt(float(sine2)), 0.12) * float(1.0 + 0.06 * along));
-  float reach = smoothstep(float(uBurst.y + 1.0), float(uBurst.y - 6.0), float(along))
+  float reach = (1.0 - smoothstep(float(uBurst.y - 6.0), float(uBurst.y + 1.0), float(along)))
                 * smoothstep(7.0, 17.0, float(along)) * exp2(-float(min(along * (LOG2E / 34.0), 58.0)));
   float c = 0.5 + 0.5 * cos(float((along - uBurst.y) * 0.55));
   float knots = 0.55 + 0.45 * (c * c * c);

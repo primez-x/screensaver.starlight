@@ -63,6 +63,17 @@ double Extent(Object object) { return object == Object::Hole ? baked::DiskOuter 
 
 int main()
 {
+  // The flight must reach the actual Galactic centre once, with a continuous inward approach.
+  const Object itinerary[] = {Object::Planet, Object::Jupiter, Object::Proxima, Object::Cluster, Object::Star,
+                              Object::Nebula, Object::Galaxy, Object::Hole};
+  static_assert(sizeof(itinerary) / sizeof(*itinerary) == StopCount);
+  for (int i = 0; i < StopCount; ++i) Check(StopAt(i).object == itinerary[i], "wrong Milky Way stop order");
+  const Stop& centre = StopAt(StopCount - 1);
+  Check(Length(centre.place - StopAt(StopCount - 2).place) < 1e-7 && std::fabs(Length(centre.place) - 8000) < 1e-7,
+        "Sagittarius A* is outside the Galactic centre");
+  for (double t = centre.keys[0].time; t < centre.mark; t += 0.25)
+    Check(PoseAt(t + 0.25).range < PoseAt(t).range, "the approach to the nuclear cluster reverses");
+
   // ---- key lists
   for (int index = 0; index < StopCount; ++index)
   {
@@ -216,7 +227,12 @@ int main()
     Check(swept < 1.35 * Angle(first, axis) + 0.2, "the camera turns the long way round to the next stop");
     double top = 0;
     for (double t = leave; t <= arrive; t += 0.1) top = std::max(top, PoseAt(t).speed);
-    if (!Galaxy(index) && !Galaxy(index + 1)) Check(top > 1.5 && top < 6.5, "the top speed of a flight is far from the flight mock");
+    if (!Galaxy(index) && !Galaxy(index + 1))
+    {
+      // Within the Solar System and out to Proxima, test against the actual shorter flight length.
+      const double mean = Length(to - from) / (arrive - leave);
+      Check(top >= mean && top <= 2.1 * mean && top < 6.5, "the flight speed does not match the leg length");
+    }
   }
   if (failures) return 1;
   std::cout << "PASS: journey\n";

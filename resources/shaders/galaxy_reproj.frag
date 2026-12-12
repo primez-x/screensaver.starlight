@@ -2,7 +2,7 @@
 precision mediump float;
 // Fragment shader for the coarse-mesh galactic plane reprojection: single texture read plus live fade gain.
 uniform sampler2D uGalTex;
-uniform float uGain;                   // live frame.fade * galaxy.gain
+uniform vec2 uGain;                    // emitted light gain, handover share
 in highp vec2 vUv;
 in float vClipZ;
 out vec4 fragment;
@@ -14,5 +14,5 @@ void main()
     return;
   }
   vec4 g = texture(uGalTex, vUv);
-  fragment = vec4(g.rgb * uGain, g.a);
+  fragment = vec4(g.rgb * uGain.x, g.a * uGain.y);
 }

@@ -364,6 +364,83 @@ int main()
       for (double hour = start; hour < start + 40; hour += 5) Check(atHole(hour), "a swarm of small bodies falls in while the camera is away");
   }
 
+  // Planet maps must differ. Keep the central field in local coordinates down to the horizon.
+  {
+    const Scene scene(7, deep);
+    const Frame jupiter = AtHour(scene, 465), proxima = AtHour(scene, 742);
+    Check(jupiter.planet.count >= 2 && jupiter.planet.surface == Surface::Jupiter, "Jupiter and Io are missing");
+    Check(proxima.planet.count == 1 && proxima.planet.surface == Surface::Proxima, "Proxima b is missing");
+    Check(proxima.planet.colour[0] > 2 * proxima.planet.colour[2], "Proxima b lacks red dwarf light");
+    const Story gas = StoryAt(CloudStart + 128, deep);
+    int wisps = 0, diffuse = 0;
+    for (int k = 0; k < gas.count; ++k)
+    {
+      if (gas.bodies[k].soft > 2 && gas.bodies[k].soft < 6) ++wisps;
+      if (gas.bodies[k].soft > 8) ++diffuse;
+    }
+    Check(wisps > 50 && diffuse > 50, "the tidal cloud needs fine strands and diffuse gas");
+    const Frame saturn = AtHour(scene, 115);
+    const auto seesLight = [](const Frame& frame, const Vec3d& towards)
+    {
+      for (int i = 0; i < frame.pointCount; ++i)
+        if (Dot(frame.points[i].direction, Narrow(Unit(towards))) > .999999f && Peak(frame.points[i].light) > 0) return true;
+      return false;
+    };
+    Check(seesLight(saturn, StopAt(1).place - PoseAt(115).eye), "Jupiter disappears while Saturn has focus");
+    Check(seesLight(jupiter, StopAt(0).place - PoseAt(465).eye), "Saturn disappears while Jupiter has focus");
+    Check(seesLight(proxima, StopAt(2).place + StopAt(2).node * 2.35e-7 - PoseAt(742).eye),
+          "the red dwarf that lights Proxima b is missing");
+    Check(AtHour(scene, 100).nucleus == 0, "the nuclear sky leaks into the Solar System");
+    float last = 0;
+    for (double t = 2330; t < FallStart; t += 0.25)
+    {
+      const Frame frame = AtHour(scene, t);
+      Check(frame.nucleus >= last && frame.nucleus <= 1 && frame.nucleus - last < 0.02f, "nuclear field pops or reverses");
+      last = frame.nucleus;
+      if (frame.hole.radius > 0)
+        Check(std::fabs(Length(frame.nuclearEye) / MassParsec - frame.hole.radius) < 2e-5 * frame.hole.radius,
+              "the nuclear field loses camera precision near Sagittarius A*");
+    }
+    Check(last == 1 && AtHour(scene, 2990).hole.disk > 0, "the central field or the disk never appears");
+    for (double t : {0., 1., 180., 3599.9, 3600., 7200.})
+    {
+      const Frame orbit = scene.Orbit(t);
+      Check(orbit.nucleus == 1 && orbit.hole.radius >= 65 && orbit.hole.radius <= 150 &&
+            orbit.hole.disk == 1 && orbit.pointCount == 0 && orbit.fade == 1, "music orbit leaves the central region");
+    }
+  }
+
+  // Silence, held serials and the hourly seam must never trigger a burst or move the camera.
+  {
+    const Scene scene(21, deep);
+    MusicResponse music;
+    StarlightAudio audio{};
+    Frame still = scene.Orbit(10);
+    music.Advance(audio, .02f);
+    music.Apply(still);
+    Check(still.hole.jet == 0 && still.hole.spotCount == 0, "silence triggers a music event");
+    audio.bass = audio.high = audio.loudness = audio.bassHit = audio.transientHit = 1;
+    audio.bassSerial = audio.transientSerial = 1;
+    for (int n = 0; n < 6; ++n) music.Advance(audio, 1.f / 60);
+    Frame pulse = scene.Orbit(10);
+    music.Apply(pulse);
+    Check(pulse.hole.jet > .1f && pulse.hole.spotCount == 1 && pulse.hole.spots[0].gain > 1 &&
+          pulse.hole.activity > still.hole.activity, "music fails to excite the disk or repeats a held beat");
+    Check(Length(pulse.forward - still.forward) == 0 && pulse.hole.radius == still.hole.radius &&
+          pulse.limit == still.limit && pulse.stars == still.stars, "beats move the orbit or pump the background");
+    Frame visit = AtHour(scene, 3300), dark = AtHour(scene, 3590), moon = AtHour(scene, 465);
+    const float activity = visit.hole.activity, sunlight = moon.planet.starLight;
+    music.Apply(visit);
+    music.Apply(dark);
+    music.Apply(moon);
+    Check(visit.hole.activity > activity && visit.hole.spotCount <= 4 && moon.planet.starLight > sunlight &&
+          dark.hole.radius == 0 && dark.fade == 0, "music lost the voyage or broke the seam");
+    for (int n = 0; n < 360; ++n) music.Advance({}, 1.f / 60);
+    Frame quiet = scene.Orbit(16);
+    music.Apply(quiet);
+    Check(quiet.hole.jet == 0 && quiet.hole.spotCount == 0, "music never releases after silence");
+  }
+
   // ---- the ringed planet and the Sun
   {
     const Scene scene(3, deep);
@@ -514,7 +591,7 @@ int main()
     }
     // Far from the Sun: the light falls with the square of the distance, fades out before SunFar, and ends there.
     int square = 0, faded = 0, gone = 0;
-    for (double hour = leave; hour < leave + 80; hour += 0.02)
+    for (double hour = 900; hour < 1000; hour += 0.02)
     {
       const Frame frame = AtHour(scene, hour);
       const float distance = Length(frame.eye), sun = pointLight(frame, Unit(frame.eye * -1.0f));
@@ -535,7 +612,7 @@ int main()
       }
     }
     Check(square > 0 && faded > 0 && gone > 0, "the flight from the planet never shows the far Sun");
-    Check(AtHour(scene, 1000).planet.count == 0 && pointLight(AtHour(scene, 1000), Unit(AtHour(scene, 1000).eye * -1.0f)) == 0, "the planet or the Sun shows at the hole");
+    Check(AtHour(scene, 3100).planet.count == 0 && pointLight(AtHour(scene, 3100), Unit(AtHour(scene, 3100).eye * -1.0f)) == 0, "the planet or the Sun shows at the hole");
   }
 
   // ---- the nebula
@@ -548,7 +625,7 @@ int main()
     const Vec3 group{baked::NebulaStar[0], baked::NebulaStar[1], baked::NebulaStar[2]};
     bool full = false, partly = false, absent = false, members = false;
     float shareBefore = -1;
-    for (double hour = arrive - 150; hour < leave + 150; hour += 0.25)
+    for (double hour = arrive - 150; hour < leave + 600; hour += 0.25)
     {
       const Frame frame = AtHour(scene, hour);
       const Pose pose = PoseAt(hour);
@@ -583,10 +660,10 @@ int main()
       members |= near >= NebulaStars;
     }
     Check(full && partly && absent && members, "the stop at the nebula never shows the cloud at full light, in the fade, absent, or with the stars");
-    // The key at 620 s is the view that the design round locked: eye (-1.15, 1.75, -0.35) in the frame of the cloud.
-    const Frame locked = AtHour(scene, 620);
-    Check(Length(locked.nebula.eye - Vec3{-1.15f, 1.75f, -0.35f}) < 0.03f, "the locked view of the nebula does not show at 10:20");
-    Check(AtHour(scene, 1000).nebula.share == 0 && AtHour(scene, 100).nebula.share == 0, "the nebula shows at the hole or at the planet");
+    // The key at 1650 s is the view that the design round locked: eye (-1.15, 1.75, -0.35) in the frame of the cloud.
+    const Frame locked = AtHour(scene, 1650);
+    Check(Length(locked.nebula.eye - Vec3{-1.15f, 1.75f, -0.35f}) < 0.03f, "the locked view of the nebula does not show at 27:30");
+    Check(AtHour(scene, 3100).nebula.share == 0 && AtHour(scene, 100).nebula.share == 0, "the nebula shows at the hole or at the planet");
   }
 
   // ---- the red supergiant
@@ -621,7 +698,7 @@ int main()
       Check(frame.hole.radius == 0 && frame.planet.count == 0, "the disc of the star shows with the hole or the planet");
     }
     Check(whole && part && none, "the stop at the star never shows the whole disc, the change from the point, or the point alone");
-    Check(AtHour(scene, 1000).star.disc == 0 && AtHour(scene, 100).star.disc == 0 && AtHour(scene, 3300).star.disc == 0, "the disc of the star shows at another stop");
+    Check(AtHour(scene, 3100).star.disc == 0 && AtHour(scene, 100).star.disc == 0 && AtHour(scene, 3300).star.disc == 0, "the disc of the star shows at another stop");
   }
 
   // ---- the star cluster

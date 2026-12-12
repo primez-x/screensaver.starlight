@@ -22,6 +22,85 @@ std::array<float, 3> Colour(const std::string& hex, std::array<float, 3> fallbac
     colour[n] = std::pow(std::stoi(hex.substr(n * 2, 2), nullptr, 16) / 255.0f, 2.2f);
   return colour;
 }
+
+// Kodi renders the visualisation control under the idle dialog on the same GUI thread.
+// The active journey consumes the pulse once. Only a standalone music window needs a second scene.
+bool journeyActive = false;
+const starlight::MusicResponse* journeyMusic = nullptr;
+
+struct Orbit
+{
+  Orbit(const char* folder, const char* cache, std::uint32_t seed) : data(folder), scene(seed, settings)
+  {
+    settings.clock = false;
+    renderer.SetCacheDir(cache);
+  }
+  ~Orbit()
+  {
+    if (journeyMusic == &music) journeyMusic = nullptr;
+  }
+  const char* Draw(const StarlightAudio& audio, const float* colours, float step, bool reset)
+  {
+    if (reset) music = {};
+    music.Advance(audio, step);
+    if (journeyActive)
+    {
+      journeyMusic = &music;
+      return nullptr;
+    }
+    // Skin animations can move the control or change the render target between frames.
+    GLint viewport[4], target;
+    glGetIntegerv(GL_VIEWPORT, viewport);
+    if (viewport[2] <= 0 || viewport[3] <= 0) return nullptr;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &target);
+    if (!ready)
+    {
+      if (!renderer.Init(data, true)) return renderer.Error().c_str();
+      ready = true;
+    }
+    renderer.Screen(target);
+    for (int k = 0; k < 3; ++k)
+    {
+      settings.accent[k] = std::pow(colours[k], 2.2f);
+      settings.accent2[k] = std::pow(colours[k + 4], 2.2f);
+    }
+    time += step;
+    auto frame = scene.Orbit(time);
+    music.Apply(frame);
+    if (!renderer.Draw(frame, settings, {}, step, viewport[0], viewport[1], viewport[2], viewport[3]))
+      return renderer.Error().c_str();
+    return nullptr;
+  }
+  std::string data, error;
+  starlight::Settings settings;
+  starlight::Scene scene;
+  starlight::MusicResponse music;
+  starlight::Renderer renderer;
+  double time = 0;
+  bool ready = false;
+};
+}
+
+extern "C" const StarlightMusic* StarlightMusicV1()
+{
+  static const StarlightMusic api{
+    [](const char* data, const char* cache, std::uint32_t seed) -> void*
+    {
+      try { return new Orbit(data, cache, seed); }
+      catch (const std::exception&) { return nullptr; }
+    },
+    [](void* handle, const StarlightAudio* audio, const float* colours, float step, bool reset) -> const char*
+    {
+      auto& orbit = *static_cast<Orbit*>(handle);
+      try { return orbit.Draw(*audio, colours, step, reset); }
+      catch (const std::exception& error)
+      {
+        orbit.error = error.what();
+        return orbit.error.c_str();
+      }
+    },
+    [](void* handle) { delete static_cast<Orbit*>(handle); }};
+  return &api;
 }
 
 class ATTR_DLL_LOCAL CStarlight : public kodi::addon::CAddonBase, public kodi::addon::CInstanceScreensaver
@@ -44,8 +123,8 @@ public:
     std::ifstream("/tmp/starlight-dev.txt") >> seed >> m_offset >> m_scale >> m_oversize;
 #endif
     m_scene = std::make_unique<starlight::Scene>(seed, settings);
-    // An empty window under the screensaver dialog: Kodi stops drawing the window the user left,
-    // and returns to that window on Stop().
+    // The window hosts Kodi's audio control and replaces the previous window until Stop().
+    journeyActive = true;
     m_window = std::make_unique<kodi::gui::CWindow>("screensaver-starlight.xml", "Default", false, false);
     m_window->Show();
     m_windowId = kodi::gui::GetCurrentWindowId();
@@ -56,6 +135,8 @@ public:
   void Stop() override
   {
     m_started = false;
+    journeyActive = false;
+    journeyMusic = nullptr;
     m_renderer.Release();
     if (m_target)
     {
@@ -163,7 +244,10 @@ private:
     try
     {
       const double seconds = m_offset + m_scale * std::chrono::duration<double>(now - m_epoch).count();
-      if (!m_renderer.Draw(m_scene->At(seconds), m_settings, text, step, x, y, width, height)) Fail(m_renderer.Error());
+      auto frame = m_scene->At(seconds);
+      if (journeyMusic && m_settings.ambient) journeyMusic->Apply(frame);
+      journeyMusic = nullptr;
+      if (!m_renderer.Draw(frame, m_settings, text, step, x, y, width, height)) Fail(m_renderer.Error());
     }
     catch (const std::exception& error)
     {

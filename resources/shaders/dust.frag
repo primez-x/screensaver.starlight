@@ -9,7 +9,7 @@ uniform sampler3D uLight;              // 32^3 RGBA8: r=sqrt(sumA/uLook.y), gba=
 uniform highp mat3 uCamera;
 uniform highp vec2 uTan;
 uniform highp vec3 uEye;               // camera position from the cloud centre
-uniform highp vec4 uLook;              // light gain, uLight max sumA, unused, march steps
+uniform highp vec4 uLook;              // light gain, uLight max sumA, dust share, march steps
 uniform vec3 uShine;                   // colour of the reflected starlight
 uniform highp vec4 uAtlas;             // half-size H, 1/atlasW, 1/atlasH, 1/atlasD
 in highp vec2 vNdc;
@@ -65,5 +65,5 @@ void main()
     }
     i += 1.0;
   }
-  fragment = vec4(uShine * (lightAcc * stride * uLook.x), 1.0 - through);
+  fragment = vec4(uShine * (lightAcc * stride * uLook.x), uLook.z * (1.0 - through));
 }

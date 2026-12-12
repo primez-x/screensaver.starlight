@@ -24,17 +24,20 @@ double Smooth(double low, double high, double value)
 const Vec3d GalaxyCentre = FromSky(266.405, -28.936), GalaxyPole = FromSky(192.859, 27.128);
 // An object without a frame of its own takes the plane of the galaxy.
 const Vec3d GalaxyNode = Unit(GalaxyCentre - GalaxyPole * Dot(GalaxyCentre, GalaxyPole));
-// The disk of the hole. This tilt gives a low first view from the nebula, the cluster and the red supergiant (14,
-// 14 and 12 degrees from the disk plane), and lets the fall at the end of the hour look at the Milky Way.
+// Sagittarius A* and the Galactic overview use the same centre. The spin axis is an artistic choice.
+const Vec3d Centre = GalaxyCentre * 8000.0;
 const Vec3d DiskNormal = FromSky(334.19, -23.56);
 const Vec3d DiskNode = Unit(Cross(DiskNormal, GalaxyCentre));
-// The hole stands where the catalogue sky is still dense: 9 of 10 bright stars of the sky of the Sun show there.
-const Vec3d HolePlace = FromSky(97, -24) * 140.0;
 // The ringed planet is Saturn as the planet stood in 2021: 9.58 astronomical units from the Sun, with the Sun 18
 // degrees over the ring plane. The node line of the planet points at the meridian of the Sun.
 const Vec3d PlanetPlace = FromSky(130.82, 18.16) * -4.644e-5;
 const Vec3d PlanetAxis = FromSky(40.589, 83.537);
 const Vec3d PlanetNode = Unit(PlanetPlace * -1.0 - PlanetAxis * Dot(PlanetPlace * -1.0, PlanetAxis));
+// Jupiter near the 2020 conjunction. Proxima b has a model orbital orientation and phase.
+const Vec3d JupiterPlace = FromSky(304.0, -20.0) * 2.521e-5, JupiterAxis = FromSky(268.057, 64.495);
+const Vec3d JupiterNode = Unit(JupiterPlace * -1.0 + JupiterAxis * Dot(JupiterPlace, JupiterAxis));
+const Vec3d ProximaPlace = FromSky(217.429, -62.680) * 1.301;
+const Vec3d ProximaNode = Unit(Cross(GalaxyPole, ProximaPlace));
 // The nebula stands at the place of the Orion Nebula. The frame turns the cloud so that the camera arrives on the
 // far view of the design round, 11 degrees over the plane of the frame.
 const Vec3d NebulaPlace = FromSky(83.82, -5.39) * 410.0;
@@ -47,67 +50,60 @@ const Vec3d NebulaNode = Unit(FromSky(248.320, -5.677) - NebulaAxis * Dot(FromSk
 // key counts from the azimuth of that start.
 constexpr double Auto = 1e9;
 // Range where an object is a point of about one pixel, in units of the object: the hole with the disk, a planet, a star.
-constexpr double Far = 1e5, FarPlanet = 4000, FarStar = 3000;
+constexpr double FarPlanet = 4000, FarStar = 3000;
 // Time, range, elevation, azimuth, roll.
 // The planet: the hour starts in the shadow of the planet, under the ring plane, with the Sun behind the globe.
 // The camera leaves the shadow, rises through the ring plane outside the rings, and goes round to the day side.
 constexpr Key PlanetKeys[] = {
   {0, 9.0, -17, 181, 4}, {60, 8.6, -8, 171, 6}, {115, 8.0, 5, 150, 8}, {170, 7.4, 12, 118, 6}, {230, 8.6, 6, 72, 3},
-  {275, 14, Auto, Auto, 1}, {310, FarPlanet, Auto, Auto, 0}};
-// The nebula: one turn round the cloud, outside the gas. The key at 620 is the view that the design round locked.
-// The hole lies almost behind the camera at the arrival, so the turn ends where the turn began.
-constexpr Key NebulaKeys[] = {
-  {460, 5.0, Auto, Auto, 0}, {480, 3.3, Auto, Auto, 4}, {560, 2.3, -4, -60, 6}, {620, 2.12, -9.5, -107.9, 8}, {690, 2.0, 4, -180, 4},
-  {750, 2.4, 10, -265, 0}, {800, 3.2, Auto, Auto, 0}, {820, 5.0, Auto, Auto, 0}};
-// Hole I: a far view, then a low orbit under the disk, with the gas, and up through the disk plane well outside the disk.
-constexpr Key HoleOneKeys[] = {
-  {925, Far, Auto, Auto, 8}, {960, 430, Auto, Auto, 8}, {1040, 300, -14, -20, 10}, {1120, 200, -10, -45, 12}, {1200, 150, -7.5, -68, 10},
-  {1260, 125, -6.5, -82, 6}, {1300, 150, Auto, Auto, 4}, {1335, Far, Auto, Auto, 4}};
+  {265, 14, Auto, Auto, 1}, {302, 3600, Auto, Auto, 0}, {310, FarPlanet, Auto, Auto, 0}};
+// New worlds use their own spin axes, surface maps and light sources.
+constexpr Key JupiterKeys[] = {
+  {332, 1200, Auto, Auto, 0}, {341, 510, Auto, Auto, 0}, {392, 13, -7, 9, 3}, {433, 7.8, 14, 66, 6}, {465, 6.7, 9, 129, 4},
+  {530, 9, -8, 197, 2}, {565, 18, Auto, Auto, 1}, {600, FarPlanet, Auto, Auto, 0}};
+constexpr Key ProximaKeys[] = {
+  {617, 50000, Auto, Auto, 0}, {622, 1050, Auto, Auto, 1}, {642, 240, 1, -3, 2}, {696, 12, 4, -17, 3}, {742, 7.2, 16, -85, 6},
+  {805, 6.1, -9, -162, 4}, {860, 14, Auto, Auto, 0}, {890, FarPlanet, Auto, Auto, 0}, {900, 50000, Auto, Auto, 0}};
 constexpr Key ClusterKeys[] = {
-  {1400, 12, Auto, Auto, 0}, {1440, 4.0, Auto, Auto, 3}, {1520, 2.0, 14, 110, 6}, {1600, 1.6, -5, 230, 2}, {1680, 3.6, Auto, Auto, 0},
-  {1700, 12, Auto, Auto, 0}};
-// Hole II: down through the disk plane and under the pole, with the gas cloud in full view.
-constexpr Key HoleTwoKeys[] = {
-  {1765, Far, Auto, Auto, 0}, {1800, 300, Auto, Auto, 0}, {1870, 220, -12, -20, 4}, {1950, 140, -48, -45, 8}, {2020, 112, -78, -65, 6},
-  {2070, 115, -72, -78, 2}, {2100, 150, Auto, Auto, 0}, {2135, Far, Auto, Auto, 0}};
-// The rise out of the Milky Way: from just over the hole, slowly at first, to a place high over the disk of the
-// galaxy, and back. The keys are places against the galactic centre, in kiloparsecs: 1, 30 and 250 parsecs over
-// the hole, 3 kiloparsecs up, the top at 15 kiloparsecs, and the same way down.
-constexpr Key GalaxyKeys[] = {
-  {2147, 8.083258, -0.25918, -0.75638, 0}, {2162, 8.085178, -0.05361, -0.75619, 0}, {2182, 8.105958, 1.50173, -0.75451, 1},
-  {2217, 9.486839, 18.43506, 0.0, 3}, {2310, 27.092445, 33.61851, -12.80427, 7}, {2420, 14.840831, 28.14295, -6.58194, 3},
-  {2485, 8.065735, 1.50923, -0.61614, 1}, {2515, 8.081153, -0.05364, -0.74239, 0}, {2533, 8.083258, -0.25918, -0.75638, 0}};
-// Hole III: in from the rise, steep under the disk, then lower and nearer.
-constexpr Key HoleThreeKeys[] = {
-  {2545, Far, Auto, Auto, 0}, {2580, 260, Auto, Auto, 0}, {2640, 160, -40, 20, -4}, {2700, 90, -25, 45, -8}, {2750, 74, -18, 65, -6},
-  {2790, 90, -14, 78, -2}, {2810, 130, Auto, Auto, 0}, {2845, Far, Auto, Auto, 0}};
-// The red supergiant: in from the hole, one turn round the star with the nearest place at 5.5 radii, and back.
+  {1000, 12, Auto, Auto, 0}, {1040, 4, Auto, Auto, 3}, {1100, 2, 14, 110, 6},
+  {1150, 1.6, -5, 230, 2}, {1185, 4, Auto, Auto, 0}, {1205, 9.8, Auto, Auto, 0}, {1210, 10, Auto, Auto, 0}};
 constexpr Key StarKeys[] = {
-  {2905, FarStar, Auto, Auto, 0}, {2940, 14, Auto, Auto, 3}, {2990, 8, -5, -110, 6}, {3040, 5.5, 5, -230, 2}, {3080, 12, Auto, Auto, 0},
-  {3105, FarStar, Auto, Auto, 0}};
-// Hole IV: up through the disk plane, most of a turn round the hole low over the disk, with the gas, then in and
-// up to the place of the fall. The camera stands still there for the last three seconds. Behind the hole on the
-// fall line lies the Milky Way: inside the horizon that part of the sky shows as a bright band over the edge of the shadow.
-constexpr Key HoleFourKeys[] = {
-  {3165, Far, Auto, Auto, 0}, {3210, 220, Auto, Auto, 0}, {3270, 90, 9, -30, 4}, {3330, 58, 6, -95, 8}, {3390, 52, 10, -165, 6},
-  {3440, 56, 16, -230, 3}, {3490, 30, 26, -285, 0}, {3527, FallFrom, 32, -307.25, 0}, {FallStart, FallFrom, 32, -307.25, 0}};
+  {1270, FarStar, Auto, Auto, 0}, {1305, 14, Auto, Auto, 3}, {1355, 8, -5, -110, 6},
+  {1405, 5.5, 5, -230, 2}, {1445, 12, Auto, Auto, 0}, {1470, FarStar, Auto, Auto, 0}};
+// Keep the Orion view fixed in the cloud frame after the arrival from Betelgeuse.
+constexpr Key NebulaKeys[] = {
+  {1570, 5, Auto, Auto, 0}, {1595, 3.3, Auto, Auto, 4}, {1625, 2.3, -4, -60, 6},
+  {1650, 2.12, -9.5, -110.276, 8}, {1720, 2, 4, -180, 4}, {1780, 2.4, 10, -265, 0},
+  {1830, 3.2, Auto, Auto, 0}, {1850, 5, Auto, Auto, 0}};
+// Rise above Orion, cross the spiral arms, then descend toward the bulge. Ranges in kiloparsecs.
+constexpr Key GalaxyKeys[] = {
+  {1900, 8.34059, -0.38499, -1.288696, 0}, {1920, 8.34036, -0.11, -1.288696, 0},
+  {1950, 8.348279, 2.498653, -1.288696, 1}, {2010, 9.486839, 18.43506, 0, 3},
+  {2150, 27.092445, 33.61851, -12.80427, 7}, {2260, 14.840831, 28.14295, -6.58194, 3},
+  {2330, 7.2, 16, 8, 1}, {2400, 3.8, 9, 16, 0}, {2470, 1.1, 9, 17, 0}, {2510, 0.55, 9, 17, 0}};
+// The last leg crosses the nuclear cluster. One continuous orbit leads to the original fall line.
+constexpr Key HoleKeys[] = {
+  {2570, 180 / MassParsec, Auto, Auto, 0}, {2615, 90 / MassParsec, Auto, Auto, 2},
+  {2690, 19 / MassParsec, -23, 31, 5}, {2760, 3 / MassParsec, -10, 69, 7},
+  {2810, 0.28 / MassParsec, 9, 102, 5}, {2850, 0.018 / MassParsec, 12, 142, 2},
+  {2890, 4500, -6, 178, 6}, {2920, 430, -14, 205, 8}, {3040, 200, -10, 247, 10},
+  {3100, 125, -6.5, 323.35, 6}, {3160, 115, -65, 354, 2}, {3210, 110, -12, 321.468, 0},
+  {3270, 90, 9, 291.468, 4}, {3330, 68, 6, 226.468, 8}, {3390, 55, 10, 156.468, 6},
+  {3440, 56, 16, 91.468, 3}, {3490, 39, 26, 36.468, 0}, {3527, FallFrom, 32, 14.218, 0}, {FallStart, FallFrom, 32, 14.218, 0}};
 
 template <int N> Stop Make(Object object, double mark, const Vec3d& place, double unit, const Vec3d& node, const Vec3d& axis, const Key (&keys)[N])
 {
   return {object, mark, place, unit, node, axis, keys, N};
 }
 const Stop Stops[StopCount] = {
-  Make(Object::Planet, 0, PlanetPlace, 1.9531e-9, PlanetNode, PlanetAxis, PlanetKeys),                   // the radius of Saturn
-  Make(Object::Nebula, 480, NebulaPlace, 6.0, NebulaNode, NebulaAxis, NebulaKeys),                        // a cloud of 6 parsecs radius
-  Make(Object::Hole, 960, HolePlace, MassParsec, DiskNode, DiskNormal, HoleOneKeys),
-  // The star cluster (the Pleiades) stands at the centre that the bake gave the members. The unit is the radius of the dust.
-  Make(Object::Cluster, 1440, Vec3d{baked::ClusterCentre[0], baked::ClusterCentre[1], baked::ClusterCentre[2]}, 3.2, GalaxyNode, GalaxyPole, ClusterKeys),
-  Make(Object::Hole, 1800, HolePlace, MassParsec, DiskNode, DiskNormal, HoleTwoKeys),
-  Make(Object::Galaxy, 2220, GalaxyCentre * 8000.0, 1000.0, GalaxyNode * -1.0, GalaxyPole, GalaxyKeys),
-  Make(Object::Hole, 2580, HolePlace, MassParsec, DiskNode, DiskNormal, HoleThreeKeys),
-  // The red supergiant stands at the place of the catalogue star (Betelgeuse), with 764 Sun radii.
-  Make(Object::Star, 2940, Vec3d{baked::SupergiantPlace[0], baked::SupergiantPlace[1], baked::SupergiantPlace[2]}, 1.7225e-5, GalaxyNode, GalaxyPole, StarKeys),
-  Make(Object::Hole, 3210, HolePlace, MassParsec, DiskNode, DiskNormal, HoleFourKeys),
+  Make(Object::Planet, 0, PlanetPlace, 1.9531e-9, PlanetNode, PlanetAxis, PlanetKeys),
+  Make(Object::Jupiter, 465, JupiterPlace, 2.3169e-9, JupiterNode, JupiterAxis, JupiterKeys),
+  Make(Object::Proxima, 742, ProximaPlace, 2.19e-10, ProximaNode, GalaxyPole, ProximaKeys),
+  Make(Object::Cluster, 1040, Vec3d{baked::ClusterCentre[0], baked::ClusterCentre[1], baked::ClusterCentre[2]}, 3.2, GalaxyNode, GalaxyPole, ClusterKeys),
+  Make(Object::Star, 1305, Vec3d{baked::SupergiantPlace[0], baked::SupergiantPlace[1], baked::SupergiantPlace[2]}, 1.7225e-5, GalaxyNode, GalaxyPole, StarKeys),
+  Make(Object::Nebula, 1595, NebulaPlace, 6.0, NebulaNode, NebulaAxis, NebulaKeys),
+  Make(Object::Galaxy, 2150, Centre, 1000.0, GalaxyNode * -1.0, GalaxyPole, GalaxyKeys),
+  Make(Object::Hole, 2920, Centre, MassParsec, DiskNode, DiskNormal, HoleKeys),
 };
 
 // ---- The frame of an object.
@@ -250,10 +246,15 @@ Axes AxesOf(const Quat& q)
           {-2 * (x * z + w * y), -2 * (y * z - w * x), -1 + 2 * (x * x + y * y)}};
 }
 // The view of an object from `eye`: the object on the view axis, the axis of the object up, then the roll.
+Axes LookAlong(const Stop& stop, const Vec3d& forward, double roll)
+{
+  const Vec3d level = Unit(Cross(forward, stop.axis)), upright = Cross(level, forward);
+  return {level * std::cos(roll) + upright * std::sin(roll), upright * std::cos(roll) - level * std::sin(roll), forward};
+}
+
 Axes LookAt(const Stop& stop, const Vec3d& eye, double roll)
 {
-  const Vec3d forward = Unit(stop.place - eye), level = Unit(Cross(forward, stop.axis)), upright = Cross(level, forward);
-  return {level * std::cos(roll) + upright * std::sin(roll), upright * std::cos(roll) - level * std::sin(roll), forward};
+  return LookAlong(stop, Unit(stop.place - eye), roll);
 }
 
 // ---- The plan of the hour: tracks of the stops and the flights between the stops.
@@ -352,7 +353,7 @@ Plan Build()
     const double mean = flight.length / (flight.end - flight.start);
     flight.slopeIn = SpeedAt(plan, index, flight.start) / mean, flight.slopeOut = SpeedAt(plan, index + 1, flight.end) / mean;
     flight.panStart = flight.start - PanLead;
-    flight.panEnd = flight.start + std::min(PanSeconds, 0.6 * (flight.end - flight.start));
+    flight.panEnd = flight.start + std::min(PanSeconds, 0.7 * (flight.end - flight.start));
     // The side of the turn stays as set here for the whole pan. A turn of nearly half a circle has two ways
     // of the same length: the camera then always turns to the right.
     const Vec3d eye = PlaceAt(plan, index, flight.panStart);
@@ -400,7 +401,7 @@ Pose PoseAt(double seconds)
       pose.speed = t < SeamStart ? 2 * FilmRate * pose.release * std::sqrt(pose.range) * stop.unit : 0;
     }
     pose.eye = stop.place + pose.away * (pose.range * stop.unit);
-    Axes axes = LookAt(stop, pose.eye, track[Roll].At(t));
+    Axes axes = LookAlong(stop, pose.away * -1.0, track[Roll].At(t));
     if (last)
     {
       // The end of the hour: the view holds the path and lifts off the hole on the way in.

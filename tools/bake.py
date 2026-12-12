@@ -41,6 +41,8 @@ GEO_PHI_AMP, GEO_PHI_SOFT = 2.65, 12.0 # smooth phase scale phi_scale(b) = amp *
 NOISE = (4096, 512)
 NOISE_GAIN = 8.0                       # texture value t decodes to NOISE_GAIN * t * t
 FACE = 1024
+CORE_FACE = 512
+CORE_STARS = 98304
 SKY_MAX = 0.32                         # display value of sky texel 255
 SKY_FLOOR, SKY_CURVE, SKY_GAIN = 0.055, 1.25, 0.075
 STAR_GAIN = 30.0 / (2 * math.pi)       # peak pixel light of a V = 2 star
@@ -280,16 +282,16 @@ def stars(path):
     print("cluster members", int(member.sum()), "model members", CLUSTER_MODEL)
     members = np.concatenate([field[member], model_cluster])
     members = members[np.argsort(-members[:, 3], kind="stable")]
-    # Model route field stars along all 4 flight segments below 500 pc.
+    # The local flight ends above Orion. The central field has a separate origin and brightness scale.
     sun = np.zeros(3, dtype=np.float64)
     nebula_p = _from_sky(83.82, -5.39) * 410.0
-    hole_p = _from_sky(97.0, -24.0) * 140.0
-    segments = [(sun, nebula_p), (nebula_p, hole_p), (hole_p, centre), (hole_p, giant_place.astype(np.float64))]
+    proxima = _from_sky(217.429, -62.680) * 1.301
+    route_pts = [sun, proxima, centre, giant_place.astype(np.float64), nebula_p, nebula_p + 700 * GALAXY_POLE]
+    segments = list(zip(route_pts, route_pts[1:]))
     model_route = _model_route_stars(segments, seed=4)
     print("model route stars", len(model_route))
     others = np.concatenate([field[~member], model_route], axis=0)
     # Compute peak apparent light along the route so Quiet sky stays balanced across the whole hour.
-    route_pts = [sun, nebula_p, hole_p, centre, giant_place.astype(np.float64)]
     for a, b in segments:
         for frac in (0.25, 0.5, 0.75):
             route_pts.append(a + (b - a) * frac)
@@ -342,6 +344,72 @@ def far_galaxies():
         [np.ones(FAR_GALAXIES), rng.uniform(.72, .95, FAR_GALAXIES), rng.uniform(.5, .9, FAR_GALAXIES)], -1)
     soft = rng.uniform(.6, 2.0, FAR_GALAXIES)
     return np.concatenate([direction, -np.ones((FAR_GALAXIES, 1)), light, soft[:, None]], -1).astype(np.float32)
+
+
+def central_stars():
+    """Galactic bulge, nuclear disc, old cluster and young blue stars. All positions relative to Sagittarius A*."""
+    rng = np.random.default_rng(428)
+    n = CORE_STARS
+    x = _from_sky(266.405, -28.936)
+    basis = np.stack([x, np.cross(GALAXY_POLE, x), GALAXY_POLE])
+    group = rng.choice(4, n, p=[.20, .23, .48, .09])
+    direction = rng.normal(size=(n, 3))
+    direction[:, 2] *= np.choose(group, [.49, .23, .85, .14])
+    direction /= np.linalg.norm(direction, axis=1)[:, None]
+    radius = np.choose(group, [250 + 2400 * rng.random(n), 4 + 245 * rng.random(n)**.7,
+                               .03 + 4.5 * rng.random(n)**.65, .004 + .64 * rng.random(n)])
+    positions = (direction * radius[:, None]) @ basis
+    # Compress apparent luminosity for the display. Keep the inverse-square law as the camera moves.
+    flux = np.minimum(56, .018 * (1 + rng.pareto(.90, n))**1.16) * np.choose(group, [.38, .62, 1.0, 1.13])
+    bv = rng.normal(np.choose(group, [.95, .82, .72, -.15]), np.choose(group, [.33, .36, .46, .13]))
+    bv[rng.random(n) < .08] = -.2
+    rows = np.column_stack([positions, flux * (radius / 10)**2, colour_of(bv)])
+    return pack_stars(rows[np.argsort(-flux)])
+
+
+def central_sky():
+    """Unresolved bulge light and dust. Sample one continuous noise volume across all six cube faces."""
+    rng = np.random.default_rng(7001)
+    volume = rng.normal(size=(64, 64, 64)).astype(np.float32)
+
+    def field(x, y, z, octaves, decay):
+        result, amplitude = 0, 1
+        for _ in range(octaves):
+            i, j, k = (np.floor(a).astype(np.int32) for a in (x, y, z))
+            u, v, w = (f*f*(3-2*f) for f in (x-i, y-j, z-k))
+            def plane(level):
+                def row(r):
+                    return (1-u)*volume[level & 63, r & 63, i & 63] + u*volume[level & 63, r & 63, (i+1) & 63]
+                return (1-v)*row(j) + v*row(j+1)
+            result += amplitude * ((1-w)*plane(k) + w*plane(k+1))
+            x, y, z = (2.04*(.64*x-.48*y+.6*z)+1, 2.04*(.6*x+.8*y)+7, 2.04*(-.48*x+.36*y+.8*z)+19)
+            amplitude *= decay
+        return result
+
+    def gaussian(u):
+        return np.exp(-.5*u*u)
+
+    xaxis = _from_sky(266.405, -28.936)
+    basis = np.stack([xaxis, np.cross(GALAXY_POLE, xaxis), GALAXY_POLE])
+    span = (np.arange(CORE_FACE) + .5) / CORE_FACE * 2 - 1
+    s, t = np.meshgrid(span, span)
+    one, norm = np.ones_like(s), np.sqrt(1+s*s+t*t)
+    for face in ((one, -t, -s), (-one, -t, s), (s, one, t), (s, -one, -t), (s, -t, one), (-s, -t, -one)):
+        x, y, z = np.einsum("ij,jhw->ihw", basis, np.stack(face)) / norm
+        cloud = field(4.7*x+7, 4.7*y, 6*z, 7, .68)
+        warp = field(3*x+19, 3*y, 5*z, 6, .56)
+        h = z + .062*warp + .024*cloud
+        frost = field(18*x+3, 18*y+22, 28*h, 5, .74)
+        fine = field(59*x, 59*y, 60*z, 3, .67)
+        thread = field(9*x, 9*y+17, 28*h+9, 6, .67)
+        lane = gaussian(h/.054)*np.exp(.53*thread) + .43*gaussian((h-.13+.022*frost)/.034)*np.exp(.46*frost)
+        depth = lane*2.3 + .38*gaussian(h/.31)*np.exp(.85*thread)
+        warm = (.006 + .163*gaussian((z+.032*warp)/.183) + .048*gaussian(z/.44))*np.exp(.33*cloud+.128*frost+.125*fine)
+        blue = .046*gaussian((z+.15+.035*warp)/.083)*np.exp(.5*frost+.23*fine)
+        edge = .028*gaussian((h-.006)/.09)*np.exp(.7*thread+.17*fine)
+        glow = (warm[..., None]*[1, .82, .63] + blue[..., None]*[.47, .75, 1])*np.exp(-depth[..., None]*[.76, .98, 1.2])
+        glow += (edge*np.exp(-.47*depth))[..., None]*[1, .51, .28]
+        yield np.clip(np.round((glow-.024)*255/SKY_MAX), 0, 255).astype(np.uint8)
 
 
 def sky_cube(rc, path):
@@ -457,6 +525,37 @@ def giant_surface(rc, seed=11):
     bright = np.clip(value, 0, 1.6)[..., None]
     colour = base * (1 - .20 * dark) + (brown - base) * .16 * dark + .07 * bright * (1 - pole)
     return np.clip(colour, 0, 1).astype(np.float32)
+
+
+def jupiter_surface(rc):
+    """Zonal belts, shear and the Great Red Spot at 22 degrees south."""
+    w, h = PLANET
+    y, x = np.mgrid[-90:90:complex(h), -180:180:complex(w)]
+    flow = rc.fractal_noise((h, w), 43, beta=2.5, stretch=(1, .23), low=7)
+    grain = rc.fractal_noise((h, w), 44, beta=2, stretch=(1, .35), low=35)
+    u, v = (x-12)/9, (y+22)/6
+    r = np.hypot(u, v)
+    lat = y + (.87*flow+.35*grain)*np.cos(np.radians(y)) + 6*v*np.exp(-.7*r*r)
+    belts = np.interp(lat, [-90,-55,-39,-33,-28,-23,-18,-8,-5,5,9,17,21,27,34,45,60,90],
+                      [.83,.74,.26,.73,.20,.38,.88,.75,.08,.08,.75,.95,.13,.30,.79,.24,.71,.84])
+    bands = np.clip(belts + .085*np.sin(2.3*lat) + .064*flow + .055*grain, 0, 1)[..., None]
+    base = [1,.91,.77] + bands * [-.63,-.74,-.69]
+    vortex = .095*np.sin(18*r + 2*np.arctan2(v,u) + flow) + .04*grain
+    spot = np.clip((1.1-r+.04*flow)*5, 0, 1)[..., None]
+    return np.clip(base*(1-spot) + ([.73,.20,.084]+vortex[..., None])*spot, 0, 1)
+
+
+def rocky_surface(rc):
+    """An artist's model of Proxima b. Terrain and clouds have no observational surface map."""
+    w, h = PLANET
+    relief = rc.fractal_noise((h, w), 62, beta=2.8, low=3)
+    terrain = rc.fractal_noise((h, w), 63, beta=2.25, low=21)
+    land = np.clip((relief+.2*terrain+.32)*5, 0, 1)[..., None]
+    rock = np.clip(.49+.09*relief+.08*terrain, .07, .8)[..., None]*[1,.71,.48]
+    floor = land*rock + (1-land)*[.042,.11,.16]
+    cloud = rc.fractal_noise((h, w), 64, beta=2.7, stretch=(1,.5), low=6)
+    mist = np.clip(.37*cloud+.09*terrain+.10, 0, .9)[..., None]
+    return floor*(1-mist) + mist*[1,.94,.86]
 
 
 def ring_profile(seed=5):
@@ -835,6 +934,7 @@ inline constexpr float GeoMaxB = {GEO_MAX_B:.1f}f, GeoBScale = {GEO_B_SCALE:.1f}
 inline constexpr float GeoPhiAmp = {GEO_PHI_AMP:.2f}f, GeoPhiSoft = {GEO_PHI_SOFT:.1f}f;
 inline constexpr int NoiseWidth = {NOISE[0]}, NoiseHeight = {NOISE[1]};
 inline constexpr float NoiseGain = {NOISE_GAIN:.1f}f, SkyMax = {SKY_MAX:.2f}f;
+inline constexpr int CoreFace = {CORE_FACE}, CoreStars = {CORE_STARS};
 inline constexpr int Face = {FACE}, Stars = {star_count}, StarStride = 24;
 // The red supergiant that the flight visits: row in the star file, and the place of that row in parsecs.
 inline constexpr int Supergiant = {giant};
@@ -885,7 +985,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cosmos", type=Path, default=ROOT.parent / "skin.starlight/tools")
     parser.add_argument("--data", type=Path, required=True)
-    parser.add_argument("--only", nargs="*", default=[], help="stars, sky, gas, geo, planet, nebula, galaxy, glyphs")
+    parser.add_argument("--only", nargs="*", default=[], help="stars, sky, core, gas, geo, planet, worlds, nebula, galaxy, glyphs")
     args = parser.parse_args()
     sys.path.insert(0, str(args.cosmos))
     import render_cosmos as rc
@@ -895,6 +995,12 @@ def main():
     atlas, cells, pad, glyph_scale = glyphs()
     if wanted("stars"):
         write("stars.bin", (len(catalogue), 24, 0), packed_stars)
+    if wanted("core"):
+        write("nucleus.bin", (CORE_STARS, 24, 0), central_stars())
+        write("bulge.bin", (CORE_FACE, CORE_FACE, 3), np.stack(list(central_sky())), paeth_shape=(6*CORE_FACE, CORE_FACE, 3))
+    if wanted("worlds"):
+        for name, surface in (("jupiter", jupiter_surface), ("proxima", rocky_surface)):
+            write(name + ".bin", (*PLANET, 3), coded(surface(rc)), paeth_shape=(PLANET[1], PLANET[0], 3))
     if wanted("glyphs"):
         write("glyphs.bin", (atlas.shape[1], atlas.shape[0], 2), atlas, paeth_shape=(atlas.shape[0], atlas.shape[1], 2))
     if wanted("sky"):

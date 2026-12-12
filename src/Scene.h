@@ -2,6 +2,7 @@
 // The Starlight scene as a pure function of time: what the camera of the journey sees, the story at the hole,
 // the exposure and the clock. Journey.h holds the camera path. No graphics calls, so host tests can check every rule.
 #include "Vector.h"
+#include "Music.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -32,12 +33,10 @@ struct Flow { float turns, offset, weight, contrast; };
 // ---- The story: one 60 minute cycle of matter that the hole captures. Lengths are hole masses.
 // Places near the hole use the disk frame: x along the line of nodes, y along the disk axis, z in the
 // disk plane (z = x cross y). The gas and every prograde body turn round the axis.
-// The story follows the circuit of the camera: swarms of small bodies at the first visit to the hole, the gas cloud
-// at the second, a new star at the third, the torn star and the jet burst at the fourth. Two stars orbit from the
-// tear, across the seam of the hour, until the new star arrives.
+// All captures now take place during one uninterrupted visit to Sagittarius A*.
 inline constexpr double CycleSeconds = 3600;
-inline constexpr double ShowerStart[2] = {17 * 60 + 10, 20 * 60 + 20};
-inline constexpr double CloudStart = 30 * 60 + 10, ArrivalStart = 43 * 60 + 20, DisruptionStart = 53 * 60 + 40, DisruptionSeconds = 110;
+inline constexpr double ShowerStart[2] = {2925, 2966};
+inline constexpr double CloudStart = 3008, ArrivalStart = 3110, DisruptionStart = 3260, DisruptionSeconds = 110;
 inline constexpr int MaxBodies = 1024, FixedBodies = 4, StarCount = 3;
 inline constexpr float BodyCap = 80;                  // largest peak light of one body, for a camera at StoryDistance
 inline constexpr float StoryDistance = 158.358931f;   // the camera distance for which the body lights are set
@@ -133,8 +132,11 @@ struct Globe
 inline constexpr int MaxGlobes = MoonCount + 1;
 // Radius of a globe on the 1920 x 1080 layout, in pixels: a disc from GlobeDisc up, one point of light below GlobePoint.
 inline constexpr float GlobeDisc = 2.5f, GlobePoint = 1.0f;
+enum class Surface { Saturn, Jupiter, Proxima };
 struct PlanetView
 {
+  Surface surface = Surface::Saturn;
+  std::array<float, 3> colour{1.0f, 0.96f, 0.90f};
   std::array<Globe, MaxGlobes> globes;   // far globes first
   int count = 0;
   Vec3 star;                     // unit direction from the planet to the star of the planet
@@ -211,6 +213,8 @@ struct Frame
 {
   Vec3 right, up, forward;       // camera axes in sky (ICRS) coordinates; right = forward cross up
   Vec3 eye;                      // camera place in parsecs, the Sun at the origin
+  Vec3 nuclearEye;               // parsecs from Sagittarius A*, before conversion to float
+  float nucleus = 0;             // inward progress across the bulge and nuclear cluster
   HoleView hole;
   PlanetView planet;
   NebulaView nebula;
@@ -222,9 +226,21 @@ struct Frame
   float sky = 1, stars = 1;      // gain of the sky map and of the star field
   float fade = 1;                // fade of the scene: the fade-in after start, and the black seam of the hour
   float clockFade = 1;           // fade of the clock: the fade-in after start. The clock stays through the black seam.
+  bool fixedExposure = false;     // Music uses the exposure limit and skips the meter.
   float target = 0.045f;         // mean light of the finished frame that the camera exposes for
   float limit = 1;               // largest exposure for this frame
   float clockX = 0, clockY = 0;  // clock origin on the 1920 x 1080 layout
+};
+class MusicResponse
+{
+public:
+  void Advance(const StarlightAudio& audio, float dt);
+  void Apply(Frame& frame) const;
+private:
+  struct Flare { float age = 3, radius = 10, phase = 0, strength = 0; };
+  std::array<Flare, 4> m_flares{};
+  unsigned m_slot = 0, m_count = 0, m_bass = 0, m_transient = 0;
+  float m_floor = 0, m_beat = 0, m_body = 0, m_spark = 0, m_jet = 0, m_intensity = 1;
 };
 // A launch starts at a random time of the hour before LaunchEnd: not inside the last minutes at the hole and not
 // inside the black seam.
@@ -235,6 +251,7 @@ public:
   Scene(std::uint32_t seed, const Settings& settings);
   // The frame `seconds` after the launch.
   Frame At(double seconds) const;
+  Frame Orbit(double seconds) const;
   // The time of the hour at which this launch begins.
   double Start() const { return m_start; }
 private:

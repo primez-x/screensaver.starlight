@@ -20,7 +20,8 @@
 //   deep 0|1 / accent r g b / accent2 r g b / hole direction(3) x(3) y(3) normal(3) radius speed
 //   flow turns offset weight contrast (twice) / spot azimuth radius gain size (up to 4 lines)
 //   level activity jet jetFront disk / point direction(3) lens light(3) soft / clock hours minutes day month
-//   star direction(3) light / globe centre(3) axis(3) prime(3) scale polar ringInner ringOuter haze tint(3) moon disc
+//   nucleus eye(3) share / surface map colour(3) / star direction(3) light
+//   globe centre(3) axis(3) prime(3) scale polar ringInner ringOuter haze tint(3) moon disc
 //   nebula eye(3) x(3) y(3) z(3) share / sun centre(3) drift disc
 //   cluster eye(3) share / lamp place(3) power (up to 8 lines) / galaxy eye(3) x(3) y(3) z(3) gain far
 #include "Journey.h"
@@ -68,7 +69,8 @@ Job ReadSpec(const std::string& path)
     else if (key == "camera") frame.right = vec(in), frame.up = vec(in), frame.forward = vec(in);
     else if (key == "eye") frame.eye = vec(in);
     else if (key == "gains") in >> frame.sky >> frame.stars >> frame.fade;
-    else if (key == "exposure") in >> frame.limit, frame.target = 1;      // a target out of reach holds the exposure at the limit
+    else if (key == "nucleus") frame.nuclearEye = vec(in), in >> frame.nucleus;
+    else if (key == "exposure") in >> frame.limit, frame.fixedExposure = true;
     else if (key == "deep") in >> job.settings.deep;
     else if (key == "accent") in >> job.settings.accent[0] >> job.settings.accent[1] >> job.settings.accent[2];
     else if (key == "accent2") in >> job.settings.accent2[0] >> job.settings.accent2[1] >> job.settings.accent2[2];
@@ -94,6 +96,13 @@ Job ReadSpec(const std::string& path)
       in >> point.soft;
     }
     else if (key == "clock") in >> job.clock.hours >> job.clock.minutes >> job.clock.day >> job.clock.month;
+    else if (key == "surface")
+    {
+      int index = 0;
+      in >> index >> frame.planet.colour[0] >> frame.planet.colour[1] >> frame.planet.colour[2];
+      Require(index >= 0 && index <= static_cast<int>(Surface::Proxima), "unknown surface in " + path);
+      frame.planet.surface = static_cast<Surface>(index);
+    }
     else if (key == "star") frame.planet.star = vec(in), in >> frame.planet.starLight;
     else if (key == "sun") frame.star.centre = vec(in), in >> frame.star.drift >> frame.star.disc;
     else if (key == "galaxy")
@@ -130,12 +139,20 @@ void WriteSpec(const std::string& path, const Job& job, float exposure)
   vec(frame.right), vec(frame.up), vec(frame.forward);
   out << "\neye";
   vec(frame.eye);
+  if (frame.nucleus > 0)
+  {
+    out << "\nnucleus";
+    vec(frame.nuclearEye);
+    out << ' ' << frame.nucleus;
+  }
   out << "\ngains " << frame.sky << ' ' << frame.stars << ' ' << frame.fade << "\nexposure " << exposure << "\ndeep " << job.settings.deep;
   out << "\naccent " << job.settings.accent[0] << ' ' << job.settings.accent[1] << ' ' << job.settings.accent[2];
   out << "\naccent2 " << job.settings.accent2[0] << ' ' << job.settings.accent2[1] << ' ' << job.settings.accent2[2] << '\n';
   if (frame.planet.count > 0)
   {
-    out << "star";
+    out << "surface " << static_cast<int>(frame.planet.surface);
+    for (float value : frame.planet.colour) out << ' ' << value;
+    out << "\nstar";
     vec(frame.planet.star);
     out << ' ' << frame.planet.starLight << '\n';
     for (int i = 0; i < frame.planet.count; ++i)
