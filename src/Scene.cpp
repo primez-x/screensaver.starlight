@@ -421,6 +421,7 @@ void MusicResponse::Advance(const StarlightAudio& audio, float dt)
     value += (target - value) * (1 - std::exp(-dt / seconds));
   };
   for (auto& flare : m_flares) flare.age += dt;
+  for (auto& wave : m_waves) wave.age += dt;
   // Exact damped oscillation between drum hits. A new hit adds speed without jumping position.
   const float decay = std::exp(-9 * dt), c = decay * std::cos(23 * dt), s = decay * std::sin(23 * dt);
   const float push = c * m_push + s * m_velocity;
@@ -436,7 +437,7 @@ void MusicResponse::Advance(const StarlightAudio& audio, float dt)
     m_velocity = std::min(1.7f, m_velocity + 1.55f * m_beat);
     m_slot = (m_slot + 1) % m_flares.size();
     const float phase = .17f + .381966f * (m_count % 1024) + .095f * Hash(m_count, 52);
-    m_flares[m_slot] = {0, 11.f + 8 * Hash(m_count, 51), phase - std::floor(phase), m_beat};
+    m_flares[m_slot] = {0, 11.f + 8 * Hash(m_count, 51), phase - std::floor(phase), m_beat, m_count, {-1, -1, -1}};
     ++m_count;
   }
   m_bass = audio.bassSerial;
@@ -447,13 +448,121 @@ void MusicResponse::Advance(const StarlightAudio& audio, float dt)
   {
     m_jetAge = 0;
     m_spark = std::max(m_spark, audio.transientHit);
+    m_wave = (m_wave + 1) % m_waves.size();
+    m_waves[m_wave] = {0, audio.transientHit, audio.transientSerial};
   }
   m_transient = audio.transientSerial;
   follow(m_jet, audio.high * audio.high, .055f);
   m_intensity = audio.intensity;
 }
 
-void MusicResponse::Apply(Frame& frame) const
+// ---- Music over the galaxy view. Kicks light the bar and the inner arms, sharp notes the arms out to the rim.
+namespace
+{
+constexpr float SupernovaLife = 2.2f;                                               // seconds
+// The ripple of a sharp note: start radius, speed and half width in kiloparsecs and seconds.
+constexpr float WaveStart = 4.5f, WaveSpeed = 26, WaveWidth = 2, WaveLife = .56f, TwinkleLife = .5f;
+constexpr float TanX = ScreenWidth / (2 * baked::Focal), TanY = ScreenHeight / (2 * baked::Focal);
+}
+
+void MusicResponse::LightGalaxy(Frame& frame)
+{
+  GalaxyView& galaxy = frame.galaxy;
+  const float share = m_intensity * std::min(1.f, galaxy.gain);
+  frame.meter = 1 - .94f * Smooth(.005f, .04f, std::max({m_body, m_beat, m_spark}));
+  // A place in the plane as the camera sees the place: direction, depth along the view axis, and the larger
+  // screen coordinate as a share of the half screen (1 at the edge).
+  struct Sight { Vec3 direction; float depth, across; };
+  const auto sight = [&](const float place[2])
+  {
+    const Vec3 offset = Vec3{place[0], place[1], 0} - galaxy.eye;
+    const Vec3 toward = galaxy.x * offset.x + galaxy.y * offset.y + galaxy.z * offset.z;
+    const float depth = Dot(toward, frame.forward);
+    return Sight{Unit(toward), depth, depth < .05f ? 9 : std::max(std::fabs(Dot(toward, frame.right)) / (TanX * depth),
+                                                                   std::fabs(Dot(toward, frame.up)) / (TanY * depth))};
+  };
+  const auto emit = [&frame](const Vec3& direction, const Vec3& light, float soft)
+  {
+    if (std::max({light.x, light.y, light.z}) > 1e-3f && frame.pointCount < MaxBodies)
+      frame.points[frame.pointCount++] = {direction, -1, light, soft};
+  };
+
+  // The light of the model: the bar swells with the bass, sustained high notes light the arms, and each sharp
+  // note sends a ripple out along the arms. A close view holds little but the bar: the swell gets smaller there.
+  const float bar = share * (.5f * m_beat + .16f * m_low) * (.35f + .65f * Smooth(3, 12, Length(Vec3{8, 0, 0} - galaxy.eye)));
+  for (int n = 0; n + 1 < GalaxyRings; ++n)
+  {
+    const float r = (n + .5f) * GalaxyReach / GalaxyRings, inner = std::max(0.f, 1 - r * r / 36);
+    const float arms = share * Smooth(2.2f, 4.5f, r) * (1 - Smooth(14.5f, 17.5f, r));
+    float lift = bar * inner * inner * inner + arms * .2f * m_jet;
+    for (const Wave& wave : m_waves)
+    {
+      const float d = (r - WaveStart - WaveSpeed * wave.age) / WaveWidth;
+      if (wave.age < WaveLife && std::fabs(d) < 1) lift += arms * .9f * wave.strength * std::exp(-wave.age / .3f) * (1 - d * d) * (1 - d * d);
+    }
+    galaxy.lift[n] = std::min(lift, .8f);
+  }
+
+  // Supernovae: a kick lights one to three dense places inside the view. Each one holds the place: a flash that
+  // cools from blue-white to red, hot gas round the flash, and a faint echo of light that spreads.
+  for (Flare& flare : m_flares)
+  {
+    if (flare.age >= SupernovaLife) continue;
+    if (flare.site[0] == -1)
+    {
+      const int count = 1 + (flare.strength > .5f) + (flare.strength > .85f);
+      for (int k = 0; k < 3; ++k)
+      {
+        flare.site[k] = -2;
+        const int first = static_cast<int>(Hash(static_cast<int>(flare.seed), 80 + k) * baked::GalaxyDense);
+        for (int j = 0; k < count && j < baked::GalaxyDense && flare.site[k] < 0; ++j)
+        {
+          const int site = (first + 67 * j) % baked::GalaxyDense;
+          if (sight(baked::GalaxyDensePlaces[site]).across < .9f && (k < 1 || site != flare.site[0]) && (k < 2 || site != flare.site[1]))
+            flare.site[k] = static_cast<short>(site);
+        }
+      }
+    }
+    const float age = flare.age;
+    for (int k = 0; k < 3; ++k)
+    {
+      if (flare.site[k] < 0) continue;
+      const Sight at = sight(baked::GalaxyDensePlaces[flare.site[k]]);
+      if (at.across > 1.06f) continue;
+      const float size = (k == 0 ? 1 : .45f + .3f * Hash(static_cast<int>(flare.seed), 90 + k)) * (.55f + .6f * flare.strength);
+      const float gain = share * size * size * std::min(1.f, .6f + 13 * age) * (1 - Smooth(1.5f, SupernovaLife, age));
+      const float scale = size * baked::Focal / at.depth;                           // pixels per kiloparsec at the place
+      const Vec3 tint = Vec3{.62f, .78f, 1} + Vec3{.38f, -.28f, -.8f} * Smooth(.03f, 1, age);
+      emit(at.direction, Vec3{.86f, .92f, 1} * (150 * gain * (std::exp(-age / .11f) + .1f * std::exp(-age / .6f))), .9f);
+      emit(at.direction, tint * (7 * gain * std::exp(-age / .5f)),
+           std::clamp(.06f * scale * (1 + 2.2f * (1 - std::exp(-1.8f * age))), 1.6f, 26.f));
+      emit(at.direction, tint * (.9f * gain * std::exp(-age / .8f)),
+           std::clamp(.17f * scale * (1 + 2 * (1 - std::exp(-1.3f * age))), 5.f, 52.f));
+    }
+  }
+
+  // Twinkles: the front of each ripple lights a share of the arm places inside the view.
+  if (std::none_of(m_waves.begin(), m_waves.end(), [](const Wave& wave) { return wave.age < WaveLife + TwinkleLife; })) return;
+  std::array<Sight, baked::GalaxyArms> sights;
+  int seen = 0;
+  for (int n = 0; n < baked::GalaxyArms; ++n) seen += (sights[n] = sight(baked::GalaxyArmPlaces[n])).across < 1;
+  const float chance = std::min(.5f, 64.f / std::max(seen, 1));
+  for (int n = 0; n < baked::GalaxyArms; ++n)
+  {
+    if (sights[n].across >= 1) continue;
+    const float delay = (std::hypot(baked::GalaxyArmPlaces[n][0] - 8, baked::GalaxyArmPlaces[n][1]) - WaveStart) / WaveSpeed;
+    float light = 0;
+    for (const Wave& wave : m_waves)
+    {
+      const float age = wave.age - delay - .06f * Hash(n, 97);
+      if (age >= 0 && age < TwinkleLife && Hash(n, static_cast<int>(wave.seed)) < chance * (.35f + .65f * wave.strength))
+        light += wave.strength * (.3f + .7f * Hash(n, 98)) * std::exp(-age / .14f) * (1 - Smooth(.3f, TwinkleLife, age));
+    }
+    emit(sights[n].direction, (Hash(n, 99) < .8f ? Vec3{.6f, .78f, 1} : Vec3{1, .86f, .74f}) * (60 * share * light), .8f);
+  }
+}
+
+void MusicResponse::Apply(Frame& frame)
 {
   if (frame.fade <= 0) return;
   const float lift = m_intensity * (.07f * m_body + .09f * m_beat);
@@ -466,57 +575,7 @@ void MusicResponse::Apply(Frame& frame) const
   // The nuclear field has many more bright stars per degree. Keep the kick travel at full scale there.
   const float light = field * (1 - .55f * frame.nucleus);
   frame.pulse = {(m_beat + .24f * m_low) * light, (m_spark + .42f * m_jet) * light, m_push * field};
-  const GalaxyView& galaxy = frame.galaxy;
-  if (galaxy.gain > 0)
-  {
-    // Short-lived lights sit in the galactic plane. Draw after the cached galaxy so a hit
-    // reaches every arm on the same frame, even during a partial cache refresh.
-    const auto burst = [&](unsigned seed, float age, float power, bool treble)
-    {
-      if (age >= .8f || power < .001f) return;
-      const float gain = power * m_intensity * std::min(1.f, galaxy.gain) * (1 - Smooth(.35f, .8f, age));
-      const float flash = gain * std::exp(-age * 10), cloud = gain * std::exp(-age * 4);
-      for (int i = 0; i < (treble ? 16 : 24); ++i)
-      {
-        const int id = static_cast<int>(seed % 4096) * 32 + i;
-        const float radius = 1 + 13 * Hash(id, 67), angle = 2 * Pi * Hash(id, 68);
-        const Vec3 offset = Vec3{8 + radius * std::cos(angle), radius * std::sin(angle), .12f * (Hash(id, 69) - .5f)} - galaxy.eye;
-        const Vec3 toward = galaxy.x * offset.x + galaxy.y * offset.y + galaxy.z * offset.z;
-        const float depth = Dot(toward, frame.forward);
-        if (depth < .05f || std::fabs(Dot(toward, frame.right)) > .8f * depth ||
-            std::fabs(Dot(toward, frame.up)) > .5f * depth) continue;
-        const Vec3 d = Unit(toward);
-        const Vec3 tint = treble ? Vec3{.31f, .63f, 1} : Vec3{1, .34f, .09f};
-        const float size = (.45f + .8f * Hash(id, 70)) * (treble ? .55f : 1.f);
-        const float energy = (treble ? .55f : 1.f) * size * size;
-        const auto emit = [&](Vec3 direction, Vec3 colour, float peak, float soft)
-        {
-          if (frame.pointCount < MaxBodies)
-            frame.points[frame.pointCount++] = {direction, -1, colour * (peak * energy), soft * size};
-        };
-        emit(d, {1, .94f, .86f}, 190 * flash, 1.15f + 4 * age);
-        emit(d, tint, 8 * cloud, 3 + 13 * age);
-        emit(d, tint, .66f * cloud, 12 + 32 * age);
-        // The brightest eruptions throw off a few fast knots ahead of the expanding glow.
-        if (size > .82f && !treble)
-        {
-          const float reach = size * (4 + 58 * (1 - std::exp(-age * 3))) / baked::Focal;
-          for (int k = 0; k < 7; ++k)
-          {
-            const float a = angle + k * 2.4f, speed = .45f + .75f * Hash(id, 71 + k);
-            const Vec3 ray = frame.right * std::cos(a) + frame.up * std::sin(a);
-            emit(Unit(d + ray * (speed * reach)), tint, (1 + speed * 8) * cloud, 1.2f - .7f * speed + age);
-          }
-        }
-      }
-    };
-    for (unsigned n = 0; n < m_flares.size(); ++n)
-    {
-      const Flare& flare = m_flares[(m_slot + m_flares.size() - n) % m_flares.size()];
-      burst(m_count - n, flare.age, flare.strength, false);
-    }
-    burst(m_transient + 819, m_jetAge, m_spark, true);
-  }
+  if (frame.galaxy.gain > 0) LightGalaxy(frame);
   if (hole.radius == 0 || hole.disk <= 0) return;
   const float strength = m_intensity * hole.disk;
   // Only the slow envelope changes total disk activity. Fast events heat individual filaments.

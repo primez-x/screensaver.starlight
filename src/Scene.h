@@ -201,12 +201,18 @@ struct Handover
 // height. The camera opens up by even steps of the exposure once the sky map is gone.
 inline constexpr float SkyLow = 200, SkyHigh = 500, StarsLow = 400, StarsHigh = 1000, OpenLow = 500, OpenHigh = 1200, OpenMost = 256;
 Handover HandoverAt(float height);
+// Music adds light to the model by rings round the centre: GalaxyRings even rings out to GalaxyReach kiloparsecs.
+inline constexpr int GalaxyRings = 64;
+inline constexpr float GalaxyReach = 19.2f;
 struct GalaxyView
 {
   Vec3 eye;                      // camera place in kiloparsecs, galactic axes, the Sun at the origin
   Vec3 x, y, z;                  // galactic axes in sky coordinates: toward the centre, toward longitude 90, north
   float gain = 0;                // light gain of the model; 0: no model in the frame
   float far = 0;                 // light gain of the far galaxies
+  // Music: extra light of each ring as a share of the light of the model. The last ring stays 0, because the
+  // renderer holds that value past GalaxyReach.
+  std::array<float, GalaxyRings> lift{};
 };
 
 struct Frame
@@ -229,6 +235,7 @@ struct Frame
   float fade = 1;                // fade of the scene: the fade-in after start, and the black seam of the hour
   float clockFade = 1;           // fade of the clock: the fade-in after start. The clock stays through the black seam.
   bool fixedExposure = false;     // Music uses the exposure limit and skips the meter.
+  float meter = 1;               // share of the exposure rate. Music slows the meter, so a kick never dims the rest of the frame.
   float target = 0.045f;         // mean light of the finished frame that the camera exposes for
   float limit = 1;               // largest exposure for this frame
   float clockX = 0, clockY = 0;  // clock origin on the 1920 x 1080 layout
@@ -237,11 +244,19 @@ class MusicResponse
 {
 public:
   void Advance(const StarlightAudio& audio, float dt);
-  void Apply(Frame& frame) const;
+  // Adds the music to the frame. The first galaxy view after a kick places the supernovae of that kick.
+  void Apply(Frame& frame);
 private:
-  struct Flare { float age = 3, radius = 10, phase = 0, strength = 0; };
-  std::array<Flare, 4> m_flares{};
-  unsigned m_slot = 0, m_count = 0, m_bass = 0, m_transient = 0;
+  // A kick. `site` holds the supernovae in the galaxy view: rows of baked::GalaxyDensePlaces, -1 before the
+  // first galaxy view, -2 for no supernova.
+  struct Flare { float age = 3, radius = 10, phase = 0, strength = 0; unsigned seed = 0; std::array<short, 3> site{-1, -1, -1}; };
+  struct Wave { float age = 3, strength = 0; unsigned seed = 0; };   // a sharp note: a ripple out along the arms
+  void LightGalaxy(Frame& frame);
+  // 16 kicks at the 0.14 second rate of the detector outlast a supernova, and 12 sharp notes at the 0.105 second
+  // rate outlast the twinkles of a ripple: no slot serves again in the fade.
+  std::array<Flare, 16> m_flares{};
+  std::array<Wave, 12> m_waves{};
+  unsigned m_slot = 0, m_count = 0, m_bass = 0, m_transient = 0, m_wave = 0;
   float m_low = 0, m_push = 0, m_velocity = 0;
   float m_beat = 0, m_body = 0, m_spark = 0, m_jetAge = 0, m_jet = 0, m_intensity = 1;
 };

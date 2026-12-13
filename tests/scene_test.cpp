@@ -77,6 +77,19 @@
 //  - the model is not seen from the place of the camera, or the galactic axes are not orthonormal and right-handed
 //    with the first axis toward the centre of the galaxy and the third axis north;
 //  - the camera does not expose for the galaxy as the design round set (3% mean light).
+// Music over the galaxy view:
+//  - a kick scatters lights over the whole disk, so the beat reads as random sparkle: a kick must light the bar and
+//    the inner arms, and a sharp note the arms out to the rim;
+//  - a music light stands in a dark lane between the arms, off the places of the top view;
+//  - a kick throws a spray of lights like a firework: one kick gives at most three supernovae, each at one place;
+//  - no supernova of a kick shows on the screen;
+//  - a supernova lacks the light curve: full light on the first frames, a slow fade, gone inside 2.5 seconds;
+//  - a supernova jumps to another place while the camera moves, or pops out when the next kicks arrive;
+//  - a sharp note gives blobs in place of twinkles, or the twinkles do not run outward along the arms;
+//  - the bass lifts the light of the rim, a sharp note lifts the bar, or the lift flashes the whole galaxy;
+//  - the lift holds a value in the last ring, where the renderer repeats that value outward;
+//  - the meter follows a kick, so each kick dims the rest of the galaxy;
+//  - silence, the release or another stop leaves a light, a lift or a slow meter behind.
 // Exposure:
 //  - the exposure jumps in one frame, swings round the target with the delay of the light meter, or never reaches the target;
 //  - a black frame drives the exposure to infinity or to a NaN;
@@ -103,6 +116,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <vector>
 using namespace starlight;
 namespace
 {
@@ -452,6 +466,173 @@ int main()
       if (i == 159) Check(Length(stars.pulse) < .001f && arms.pointCount == galaxy.pointCount, "held event repeats");
     }
     Check(outward && inward, "the field lacks a kick and recoil");
+  }
+
+  // Music over the galaxy view. A light stands in the plane of the galaxy: the place follows from the direction.
+  {
+    struct Light { float x, y, peak, soft; };
+    const auto lights = [](const Frame& base, const Frame& frame)
+    {
+      std::vector<Light> found;
+      const GalaxyView& g = frame.galaxy;
+      for (int n = base.pointCount; n < frame.pointCount; ++n)
+      {
+        const Point& p = frame.points[n];
+        const Vec3 d{Dot(p.direction, g.x), Dot(p.direction, g.y), Dot(p.direction, g.z)};
+        const Vec3 place = g.eye - d * (g.eye.z / d.z);
+        const Pixel pixel = OnScreen(frame, p.direction);
+        Check(std::fabs(Length(p.direction) - 1) < 1e-4f && p.lens < 0 && Peak(p.light) <= PointCap, "a music light has no unit direction, a lens, or more light than the cap");
+        Check(pixel.x > -64 && pixel.x < ScreenWidth + 64 && pixel.y > -64 && pixel.y < ScreenHeight + 64, "a music light stands far off the screen");
+        auto same = std::find_if(found.begin(), found.end(), [&](const Light& l) { return std::hypot(l.x - place.x, l.y - place.y) < .03f; });
+        if (same == found.end()) found.push_back({place.x, place.y, Peak(p.light), p.soft});
+        else same->peak += Peak(p.light), same->soft = std::max(same->soft, p.soft);
+      }
+      return found;
+    };
+    const auto radius = [](const Light& l) { return std::hypot(l.x - 8, l.y); };
+    const auto baked = [](const Light& l, const float (*places)[2], int count)
+    {
+      for (int n = 0; n < count; ++n)
+        if (std::hypot(l.x - places[n][0], l.y - places[n][1]) < .03f) return true;
+      return false;
+    };
+    const auto ring = [](float kiloparsecs) { return static_cast<int>(kiloparsecs * GalaxyRings / GalaxyReach); };
+    std::vector<float> bassRadii, trebleRadii;
+    for (unsigned seed : {1u, 7u, 42u})
+      for (double hour : {2010., 2080., 2150., 2260., 2330.})
+      {
+        const Scene scene(seed, deep);
+        const Frame galaxy = AtHour(scene, hour);
+        // Kicks alone.
+        MusicResponse music;
+        StarlightAudio audio{};
+        audio.bass = audio.loudness = .8f, audio.bassHit = .9f;
+        for (int kick = 0; kick < 12; ++kick)
+        {
+          ++audio.bassSerial;
+          music.Advance(audio, 1.f / 60);
+          Frame frame = galaxy;
+          music.Apply(frame);
+          const auto all = lights(galaxy, frame);
+          // The supernovae of this kick stand out against the fade of the kicks before.
+          float top = 0;
+          for (const Light& l : all) top = std::max(top, l.peak);
+          const auto fresh = static_cast<int>(std::count_if(all.begin(), all.end(), [&](const Light& l) { return l.peak > .5f * top; }));
+          Check(top > 40 && fresh >= 1 && fresh <= 3, "a kick gives no supernova on the screen, or a spray of lights");
+          for (const Light& l : all)
+          {
+            Check(baked(l, baked::GalaxyDensePlaces, baked::GalaxyDense), "a supernova stands off the dense places of the top view");
+            if (l.peak > .5f * top) bassRadii.push_back(radius(l));
+          }
+          const auto& lift = frame.galaxy.lift;
+          Check(lift[ring(.5f)] > .15f && lift[ring(1.5f)] > .08f, "the bass fails to lift the bar");
+          Check(*std::max_element(lift.begin() + ring(8), lift.end()) == 0, "the bass lifts the light of the rim");
+          Check(*std::max_element(lift.begin(), lift.end()) <= .8f, "the lift flashes the galaxy");
+          Check(frame.meter < .2f && frame.galaxy.gain == galaxy.galaxy.gain, "the meter follows a kick, or music changes the gain of the model");
+          for (int n = 0; n < 17; ++n) music.Advance(audio, 1.f / 60);
+        }
+        // Sharp notes alone.
+        music = {}, audio = {};
+        audio.high = .6f, audio.loudness = .5f, audio.transientHit = .9f;
+        for (int note = 0; note < 12; ++note)
+        {
+          ++audio.transientSerial;
+          float reach = 0, lastPeak = 0;
+          for (int n = 0; n < 18; ++n)
+          {
+            music.Advance(audio, 1.f / 60);
+            Frame frame = galaxy;
+            music.Apply(frame);
+            const auto& lift = frame.galaxy.lift;
+            Check(*std::max_element(lift.begin(), lift.begin() + ring(2)) == 0, "a sharp note lifts the bar");
+            Check(*std::max_element(lift.begin(), lift.end()) <= .8f && lift.back() == 0, "the lift flashes the galaxy or holds a value in the last ring");
+            for (const Light& l : lights(galaxy, frame))
+            {
+              Check(baked(l, baked::GalaxyArmPlaces, baked::GalaxyArms), "a twinkle stands off the arm places of the top view");
+              Check(l.soft <= 2.5f, "a sharp note gives blobs in place of twinkles");
+              trebleRadii.push_back(radius(l));
+            }
+            if (note == 0)
+            {
+              const float peak = static_cast<float>(std::max_element(lift.begin(), lift.end()) - lift.begin()) * GalaxyReach / GalaxyRings;
+              if (n == 0) Check(lift[ring(5)] > .03f, "a sharp note misses the first frame of the arms");
+              if (n > 0 && n < 14) Check(peak >= lastPeak, "the ripple of a sharp note runs inward");
+              lastPeak = peak, reach = std::max(reach, peak);
+            }
+          }
+          if (note == 0) Check(reach > 11, "the ripple of a sharp note stops short of the outer arms");
+        }
+      }
+    std::sort(bassRadii.begin(), bassRadii.end());
+    std::sort(trebleRadii.begin(), trebleRadii.end());
+    Check(!bassRadii.empty() && bassRadii[bassRadii.size() / 2] < 4.2f && bassRadii.back() < 9, "kicks scatter supernovae over the whole disk");
+    Check(!trebleRadii.empty() && trebleRadii.front() > 3.5f && trebleRadii[trebleRadii.size() / 2] > 6.5f, "sharp notes crowd the bar in place of the arms");
+
+    // One supernova through the life, with the camera on the move.
+    const Scene scene(7, deep);
+    MusicResponse music;
+    StarlightAudio audio{};
+    audio.bassSerial = 1, audio.bassHit = .7f;
+    std::vector<Light> first;
+    float top = 0, last = 0;
+    for (int n = 0; n < 160; ++n)
+    {
+      music.Advance(audio, 1.f / 60);
+      const Frame galaxy = scene.At(std::fmod(2200 - scene.Start() + 2 * HourSeconds, HourSeconds) + n / 60.);
+      Frame frame = galaxy;
+      music.Apply(frame);
+      const auto all = lights(galaxy, frame);
+      float light = 0;
+      for (const Light& l : all) light = std::max(light, l.peak);
+      if (n == 0) Check(!all.empty(), "a kick misses the first frame of the galaxy"), first = all;
+      for (const Light& l : all)
+        Check(std::any_of(first.begin(), first.end(), [&](const Light& f) { return std::hypot(l.x - f.x, l.y - f.y) < .03f; }),
+              "a supernova jumps to another place while the camera moves");
+      if (n > 0 && n < 6) Check(light >= .4f * top, "a supernova lacks the first frames");
+      if (n >= 12) Check(light <= last * 1.001f, "a supernova lights up again in the fade");
+      if (n == 48) Check(light > .02f * top && light < .5f * top, "a supernova lacks the slow fade");
+      if (n == 150) Check(all.empty(), "a supernova outlives 2.5 seconds");
+      top = std::max(top, light), last = light;
+    }
+
+    // Kicks at the highest rate of the detector: each supernova keeps one place and fades out before the slot serves again.
+    {
+      MusicResponse fast;
+      StarlightAudio beat{};
+      beat.bass = beat.loudness = .8f, beat.bassHit = .8f;
+      std::vector<Light> before;
+      for (int n = 0; n < 420; ++n)
+      {
+        if (n % 9 == 0) ++beat.bassSerial;
+        fast.Advance(beat, 1.f / 60);
+        const Frame galaxy = scene.At(std::fmod(2200 - scene.Start() + 2 * HourSeconds, HourSeconds) + n / 60.);
+        Frame frame = galaxy;
+        fast.Apply(frame);
+        const auto now = lights(galaxy, frame);
+        for (const Light& l : before)
+          if (l.peak > 1.5f)
+            Check(std::any_of(now.begin(), now.end(), [&](const Light& m) { return std::hypot(l.x - m.x, l.y - m.y) < .03f && m.peak > .5f * l.peak; }),
+                  "a supernova jumps or pops out under fast kicks");
+        before = now;
+      }
+    }
+
+    // Silence, the release and the other stops.
+    Frame field = AtHour(scene, 957), base = AtHour(scene, 2150), still = base;
+    music.Apply(field);
+    Check(field.meter == 1 && field.pointCount == AtHour(scene, 957).pointCount, "music over the galaxy leaks into another stop");
+    MusicResponse quiet;
+    quiet.Advance({}, 1.f / 60);
+    quiet.Apply(still);
+    Check(still.pointCount == base.pointCount && still.meter == 1 && *std::max_element(still.galaxy.lift.begin(), still.galaxy.lift.end()) == 0,
+          "silence lights the galaxy or slows the meter");
+    audio.bass = audio.high = audio.loudness = audio.transientHit = 1, audio.transientSerial = 1, ++audio.bassSerial;
+    music.Advance(audio, 1.f / 60);
+    for (int n = 0; n < 240; ++n) music.Advance({}, 1.f / 60);
+    Frame after = base;
+    music.Apply(after);
+    Check(after.pointCount == base.pointCount && after.meter == 1 && *std::max_element(after.galaxy.lift.begin(), after.galaxy.lift.end()) < 1e-3f,
+          "the release leaves a light, a lift or a slow meter behind");
   }
 
   // The orbit must move the viewpoint, keep the shadow near the centre and retain some panel drift.

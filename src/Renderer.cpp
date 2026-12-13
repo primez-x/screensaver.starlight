@@ -635,6 +635,7 @@ bool Renderer::EnsureGalaxyAssets()
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
   m_map = Texture2D(GL_RGB8, baked::GalaxyMap, baked::GalaxyMap, GL_RGB, GL_UNSIGNED_BYTE, map.data(), true, false);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+  m_lift = Texture2D(GL_R8, GalaxyRings, 1, GL_RED, GL_UNSIGNED_BYTE, nullptr, false, false);
   glBindTexture(GL_TEXTURE_2D, 0);
   glGenBuffers(1, &m_farBuffer);
   glBindBuffer(GL_ARRAY_BUFFER, m_farBuffer);
@@ -647,8 +648,9 @@ void Renderer::DropGalaxyAssets()
 {
   if (m_map)
   {
-    glDeleteTextures(1, &m_map);
-    m_map = 0;
+    const unsigned textures[] = {m_map, m_lift};
+    glDeleteTextures(2, textures);
+    m_map = m_lift = 0;
   }
   if (m_farBuffer)
   {
@@ -1450,7 +1452,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
   }
   const float mean = frame.fade <= 0 ? 0.0f : (metered ? m_mean : frame.target);
-  m_exposure = frame.fixedExposure ? frame.limit : NextExposure(m_exposure, mean, frame.target, frame.limit, seconds);
+  m_exposure = frame.fixedExposure ? frame.limit : NextExposure(m_exposure, mean, frame.target, frame.limit, seconds * frame.meter);
 
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_SCISSOR_TEST);
@@ -2006,13 +2008,23 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     const float cView[9] = {gr.x / gp.tanX, gu.x / gp.tanY, gf.x, gr.y / gp.tanX, gu.y / gp.tanY, gf.y, gr.z / gp.tanX, gu.z / gp.tanY, gf.z};
     glUniformMatrix3fv(At(m_galaxyReproj, "uCacheView"), 1, GL_FALSE, cView);
     // The sky and galaxy share the same style and exposure gain. Only the handover changes opacity.
-    glUniform2f(At(m_galaxyReproj, "uGain"), frame.fade * galaxy.gain, galaxy.gain / (frame.sky + galaxy.gain));
+    glUniform3f(At(m_galaxyReproj, "uGain"), frame.fade * galaxy.gain, galaxy.gain / (frame.sky + galaxy.gain), galaxy.gain * m_exposure);
     Bind(At(m_galaxyReproj, "uGalTex"), 0, GL_TEXTURE_2D, m_gal[m_galFront].texture);
+    // Music: the light of each ring round the centre.
+    unsigned char lift[GalaxyRings];
+    for (int n = 0; n < GalaxyRings; ++n) lift[n] = static_cast<unsigned char>(std::lround(255 * std::clamp(galaxy.lift[n], 0.f, 1.f)));
+    glUniform1f(At(m_galaxyReproj, "uRings"), 1 / GalaxyReach);
+    Bind(At(m_galaxyReproj, "uLift"), 1, GL_TEXTURE_2D, m_lift);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, GalaxyRings, 1, GL_RED, GL_UNSIGNED_BYTE, lift);
+    glActiveTexture(GL_TEXTURE0);
     glBindBuffer(GL_ARRAY_BUFFER, m_galMeshVbo);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_galMeshIbo);
     glDrawElements(GL_TRIANGLES, m_galMeshIndices, GL_UNSIGNED_SHORT, nullptr);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, 0);
   }
 

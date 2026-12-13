@@ -102,7 +102,7 @@ private:
   int m_lightLampCount = 0;
   float m_lightMax = 1.0f;
   std::array<float, 256> m_geoEtaMin{}, m_geoEtaMax{};
-  unsigned m_map = 0;
+  unsigned m_map = 0, m_lift = 0;
   CameraState m_camera{};
   double m_tableRadius = 0, m_tableSpeed = 0, m_phaseRadius = 0, m_phaseSpeed = 0;
   float m_shadow = 0, m_first = 0, m_widest = 0, m_phaseFirst = 1e-7f, m_boundsPxRad = 0;

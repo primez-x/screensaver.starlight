@@ -24,8 +24,10 @@
 //   globe centre(3) axis(3) prime(3) scale polar ringInner ringOuter haze tint(3) moon disc
 //   nebula eye(3) x(3) y(3) z(3) share / sun centre(3) drift disc
 //   cluster eye(3) share / lamp place(3) power (up to 8 lines) / galaxy eye(3) x(3) y(3) z(3) gain far
+//   lift ring(64): the music light of the galaxy rings
 #include "Journey.h"
 #include "Renderer.h"
+#include <algorithm>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
@@ -112,6 +114,8 @@ Job ReadSpec(const std::string& path)
       GalaxyView& view = frame.galaxy;
       view.eye = vec(in), view.x = vec(in), view.y = vec(in), view.z = vec(in), in >> view.gain >> view.far;
     }
+    else if (key == "lift")
+      for (float& ring : frame.galaxy.lift) in >> ring;
     else if (key == "cluster") frame.cluster.eye = vec(in), in >> frame.cluster.share;
     else if (key == "lamp" && frame.cluster.lamps < ClusterLamps)
     {
@@ -179,6 +183,12 @@ void WriteSpec(const std::string& path, const Job& job, float exposure)
     out << "galaxy";
     vec(frame.galaxy.eye), vec(frame.galaxy.x), vec(frame.galaxy.y), vec(frame.galaxy.z);
     out << ' ' << frame.galaxy.gain << ' ' << frame.galaxy.far << '\n';
+    if (std::any_of(frame.galaxy.lift.begin(), frame.galaxy.lift.end(), [](float ring) { return ring > 0; }))
+    {
+      out << "lift";
+      for (float ring : frame.galaxy.lift) out << ' ' << ring;
+      out << '\n';
+    }
   }
   if (frame.cluster.share > 0)
   {

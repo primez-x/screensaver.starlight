@@ -26,7 +26,7 @@ std::array<float, 3> Colour(const std::string& hex, std::array<float, 3> fallbac
 // Kodi renders the visualisation control under the idle dialog on the same GUI thread.
 // The active journey consumes the pulse once. Only a standalone music window needs a second scene.
 bool journeyActive = false;
-const starlight::MusicResponse* journeyMusic = nullptr;
+starlight::MusicResponse* journeyMusic = nullptr;
 
 struct Orbit
 {
