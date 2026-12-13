@@ -51,7 +51,7 @@ SKY_FLOOR, SKY_CURVE, SKY_GAIN = 0.055, 1.25, 0.075
 STAR_GAIN = 30.0 / (2 * math.pi)       # peak pixel light of a V = 2 star
 PLANET = (2048, 1024)                  # surface map of the ringed planet
 JUPITER_GAIN = 1.3                     # Cassini map reflectance to the geometric albedo of Jupiter (0.5)
-JUPITER_BALANCE = (1.18, 1.02, 0.88)   # linear rgb gains: the cream zones of Hubble true colour for the blue zones of the Cassini map
+JUPITER_BALANCE = (1.18, 1.02, 0.88)   # linear rgb gains, an artistic choice: cream zones in place of the blue zones of the map
 PLANET_POLAR = 0.902                   # polar radius of the planet in equatorial radii (Saturn)
 RINGS = 4096                           # samples of the ring profile
 RING_IN, RING_OUT = 1.20, 2.36         # ends of the ring profile in planet radii
@@ -585,8 +585,8 @@ def jupiter_surface(path):
     The source is planetocentric plate carree, north row first, east to the right, and repeats longitude 180 in the last
     column. Cassini saw nothing poleward of 88 N and 81.7 S, so those rows hold one flat colour. The bake mirrors the
     last observed rows into each cap and fades them to the mean colour of the cap edge, so a pole shows no flat disc.
-    Cassini made the colours from a near-infrared and a blue image, which leaves the white zones blue: JUPITER_BALANCE
-    moves them to cream.
+    Cassini made the colours from a near-infrared and a blue image. JUPITER_BALANCE warms the blue-white zones to
+    cream, and a soft shoulder above 0.8 keeps the cloud detail of the brightest zones below full scale.
     """
     srgb = np.asarray(Image.open(path).convert("RGB"), np.float32)[::-1, :-1] / 255
     observed = np.flatnonzero(srgb.std(axis=1).max(axis=1) > 1e-3)
@@ -599,7 +599,8 @@ def jupiter_surface(path):
     linear = np.where(srgb <= .04045, srgb / 12.92, ((srgb + .055) / 1.055) ** 2.4)
     w, h = PLANET
     linear = np.stack([np.asarray(Image.fromarray(linear[..., c], "F").resize((w, h), Image.LANCZOS)) for c in range(3)], axis=-1)
-    return np.clip(JUPITER_GAIN * np.array(JUPITER_BALANCE) * linear, 0, 1)
+    lit, knee = JUPITER_GAIN * np.array(JUPITER_BALANCE) * linear, .8
+    return np.clip(np.where(lit < knee, lit, knee + (1 - knee) * np.tanh((lit - knee) / (1 - knee))), 0, 1)
 
 
 def rocky_surface(rc):
@@ -1065,8 +1066,9 @@ def main():
         write("nucleus.bin", (CORE_STARS, 24, 0), central_stars())
         write("bulge.bin", (CORE_FACE, CORE_FACE, 3), np.stack(list(central_sky())), paeth_shape=(6*CORE_FACE, CORE_FACE, 3))
     if wanted("worlds"):
-        write("jupiter.bin", (*PLANET, 3), coded(jupiter_surface(args.data / "jupiter_cassini.tif")), paeth_shape=(PLANET[1], PLANET[0], 3))
-        write("proxima.bin", (*PLANET, 3), coded(rocky_surface(rc)), paeth_shape=(PLANET[1], PLANET[0], 3))
+        # Plain zlib: the maps load in flight, at the stop change, where a Paeth decode pass would add to the hitch.
+        write("jupiter.bin", (*PLANET, 3), coded(jupiter_surface(args.data / "jupiter_cassini.tif")))
+        write("proxima.bin", (*PLANET, 3), coded(rocky_surface(rc)))
     if wanted("glyphs"):
         # Plain zlib avoids a full 5 MiB Paeth reconstruction at every screensaver start.
         write("glyphs.bin", (atlas.shape[1], atlas.shape[0], 2), atlas)

@@ -26,7 +26,7 @@ jupiter.bin
   Cassini's best maps of Jupiter, cylindrical map PIA07782
   (https://science.nasa.gov/photojournal/cassinis-best-maps-of-jupiter-cylindrical-map).
   NASA/JPL/Space Science Institute. tools/bake.py fills the unobserved polar caps
-  and moves the colour of the white zones to cream.
+  and warms the white zones to cream (an artistic choice).
 
 proxima.bin
   Procedural artwork. The surface and clouds of Proxima b are hypothetical.

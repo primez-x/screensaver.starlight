@@ -172,6 +172,12 @@ for y in list(range(3, row_at(-60))) + list(range(row_at(60), jh - 3)):
 # Reflectance stays near the geometric albedo of Jupiter (0.5): the exposure and the lights of the stop assume that.
 albedo = sum((v / 255) ** 2 for v in jupiter) / len(jupiter)
 assert 0.38 < albedo < 0.62, f"mean reflectance of Jupiter {albedo:.2f}"
+# The brightest zones keep their cloud detail: almost no texel sits at full scale.
+clipped = sum(1 for i in range(0, len(jupiter), 3) if 255 in jupiter[i : i + 3]) / (jw * jh)
+assert clipped < 0.001, f"{clipped:.2%} of the Jupiter map is clipped to white"
+# Maps that load in flight are plain zlib: a Paeth row filter adds a full decode pass at the stop change.
+for name in ("jupiter.bin", "proxima.bin"):
+    assert struct.unpack_from("<5I", (root / "resources/data" / name).read_bytes())[4] == 1, f"{name} must be plain zlib"
 
 with tempfile.TemporaryDirectory(prefix="starlight-host-") as build:
     subprocess.run(["cmake", "-S", str(root), "-B", build,
