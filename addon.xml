@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<addon id="screensaver.starlight" name="Starlight" version="4.4.0" provider-name="primez-x">
+<addon id="screensaver.starlight" name="Starlight" version="4.4.1" provider-name="primez-x">
   <requires>
     <import addon="kodi.binary.global.main" version="2.0.2"/>
     <import addon="kodi.binary.global.gui" version="5.15.0"/>
@@ -16,7 +16,10 @@
       <icon>icon.png</icon>
       <fanart>fanart.jpg</fanart>
     </assets>
-    <news>v4.4.0
+    <news>v4.4.1
+Supernovae and twinkles now fade with the Milky Way as the camera climbs out of the plane and descends again, and in the Quiet sky style. The brightness follows the camera at full speed through both passages.
+
+v4.4.0
 Music now follows the shape of the Milky Way. Bass swells the central bar and sets off supernovae in the bar and the inner arms. Each supernova flashes blue-white, then cools to a red glow. High notes send a ripple of light out along the spiral arms, with twinkles on the arm ridges out to the rim. A kick no longer dims the rest of the galaxy.
 
 v4.3.0

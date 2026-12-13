@@ -210,6 +210,7 @@ struct GalaxyView
   Vec3 x, y, z;                  // galactic axes in sky coordinates: toward the centre, toward longitude 90, north
   float gain = 0;                // light gain of the model; 0: no model in the frame
   float far = 0;                 // light gain of the far galaxies
+  float open = 0;                // share of the opening of the camera, on the log scale of the gain: 1 high over the plane
   // Music: extra light of each ring as a share of the light of the model. The last ring stays 0, because the
   // renderer holds that value past GalaxyReach.
   std::array<float, GalaxyRings> lift{};

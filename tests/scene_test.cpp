@@ -89,6 +89,9 @@
 //  - the bass lifts the light of the rim, a sharp note lifts the bar, or the lift flashes the whole galaxy;
 //  - the lift holds a value in the last ring, where the renderer repeats that value outward;
 //  - the meter follows a kick, so each kick dims the rest of the galaxy;
+//  - the meter stays slow while the camera opens up or closes, so the exposure lags behind the handover;
+//  - a music light keeps full light while the model fades with the opening or with the Quiet sky style, so a
+//    supernova or a twinkle burns out against the dim galaxy;
 //  - silence, the release or another stop leaves a light, a lift or a slow meter behind.
 // Exposure:
 //  - the exposure jumps in one frame, swings round the target with the delay of the light meter, or never reaches the target;
@@ -509,21 +512,25 @@ int main()
         audio.bass = audio.loudness = .8f, audio.bassHit = .9f;
         for (int kick = 0; kick < 12; ++kick)
         {
+          Frame before = galaxy;
+          music.Apply(before);
+          const auto old = lights(galaxy, before);
           ++audio.bassSerial;
           music.Advance(audio, 1.f / 60);
           Frame frame = galaxy;
           music.Apply(frame);
           const auto all = lights(galaxy, frame);
-          // The supernovae of this kick stand out against the fade of the kicks before.
+          // The supernovae of this kick are the places that held no light on the frame before.
+          int fresh = 0;
           float top = 0;
-          for (const Light& l : all) top = std::max(top, l.peak);
-          const auto fresh = static_cast<int>(std::count_if(all.begin(), all.end(), [&](const Light& l) { return l.peak > .5f * top; }));
-          Check(top > 40 && fresh >= 1 && fresh <= 3, "a kick gives no supernova on the screen, or a spray of lights");
           for (const Light& l : all)
           {
             Check(baked(l, baked::GalaxyDensePlaces, baked::GalaxyDense), "a supernova stands off the dense places of the top view");
-            if (l.peak > .5f * top) bassRadii.push_back(radius(l));
+            if (std::any_of(old.begin(), old.end(), [&](const Light& o) { return std::hypot(l.x - o.x, l.y - o.y) < .03f; })) continue;
+            ++fresh, top = std::max(top, l.peak);
+            bassRadii.push_back(radius(l));
           }
+          Check(top > 40 && fresh >= 1 && fresh <= 3, "a kick gives no supernova on the screen, or a spray of lights");
           const auto& lift = frame.galaxy.lift;
           Check(lift[ring(.5f)] > .15f && lift[ring(1.5f)] > .08f, "the bass fails to lift the bar");
           Check(*std::max_element(lift.begin() + ring(8), lift.end()) == 0, "the bass lifts the light of the rim");
@@ -584,7 +591,7 @@ int main()
       const auto all = lights(galaxy, frame);
       float light = 0;
       for (const Light& l : all) light = std::max(light, l.peak);
-      if (n == 0) Check(!all.empty(), "a kick misses the first frame of the galaxy"), first = all;
+      if (n == 0) Check(!all.empty() && all.size() <= 3, "a kick misses the first frame of the galaxy, or throws a spray of lights"), first = all;
       for (const Light& l : all)
         Check(std::any_of(first.begin(), first.end(), [&](const Light& f) { return std::hypot(l.x - f.x, l.y - f.y) < .03f; }),
               "a supernova jumps to another place while the camera moves");
@@ -614,6 +621,38 @@ int main()
             Check(std::any_of(now.begin(), now.end(), [&](const Light& m) { return std::hypot(l.x - m.x, l.y - m.y) < .03f && m.peak > .5f * l.peak; }),
                   "a supernova jumps or pops out under fast kicks");
         before = now;
+      }
+    }
+
+    // The opening of the camera and the Quiet sky style. A music light must keep the proportion to the model, and
+    // the meter must run at the full rate while the exposure follows the opening.
+    {
+      const auto brightest = [&](const Scene& launch, double hour, float& meter, float& gain)
+      {
+        MusicResponse response;
+        StarlightAudio hit{};
+        hit.bass = hit.loudness = .8f, hit.bassHit = hit.transientHit = .9f, hit.bassSerial = hit.transientSerial = 1;
+        response.Advance(hit, 1.f / 60);
+        const Frame idle = AtHour(launch, hour);
+        Frame frame = idle;
+        response.Apply(frame);
+        float peak = 0;
+        for (const Light& l : lights(idle, frame)) peak = std::max(peak, l.peak);
+        meter = frame.meter, gain = idle.galaxy.gain;
+        return peak;
+      };
+      Settings quietSky = deep;
+      quietSky.deep = false;
+      float meter = 0, gain = 0, topGain = 0;
+      const float top = brightest(scene, 2150, meter, topGain);
+      Check(meter < .2f && AtHour(scene, 2150).galaxy.open == 1, "the meter follows a kick in the settled view of the galaxy");
+      const float quiet = brightest(Scene(7, quietSky), 2150, meter, gain);
+      Check(Near(quiet / top, gain / topGain, .02f) && gain < .5f * topGain && meter < .2f, "music lights ignore the Quiet sky style");
+      for (double hour : {1962., 1968., 2364., 2372., 2385., 2400.})
+      {
+        const float peak = brightest(scene, hour, meter, gain);
+        Check(AtHour(scene, hour).galaxy.open < .97f && meter == 1, "the meter stays slow while the camera opens up or closes");
+        Check(peak <= 1.05f * top * gain / topGain, "a music light keeps full light while the model fades with the opening");
       }
     }
 

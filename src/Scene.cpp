@@ -468,8 +468,12 @@ constexpr float TanX = ScreenWidth / (2 * baked::Focal), TanY = ScreenHeight / (
 void MusicResponse::LightGalaxy(Frame& frame)
 {
   GalaxyView& galaxy = frame.galaxy;
-  const float share = m_intensity * std::min(1.f, galaxy.gain);
-  frame.meter = 1 - .94f * Smooth(.005f, .04f, std::max({m_body, m_beat, m_spark}));
+  // The lift is a share of the light of the model. A free light must follow the gain of the model: the exposure
+  // rises as the camera closes, and with the Quiet sky style.
+  const float share = m_intensity * std::min(1.f, galaxy.gain), free = m_intensity * std::min(1.f, galaxy.gain / OpenMost);
+  // A kick must not dim the arms: the meter slows down in the settled view. The meter keeps the full rate while
+  // the camera opens up or closes, where the exposure has a long way to go.
+  frame.meter = 1 - .9f * Smooth(.005f, .04f, std::max({m_body, m_beat, m_spark})) * Smooth(.97f, 1, galaxy.open);
   // A place in the plane as the camera sees the place: direction, depth along the view axis, and the larger
   // screen coordinate as a share of the half screen (1 at the edge).
   struct Sight { Vec3 direction; float depth, across; };
@@ -489,7 +493,7 @@ void MusicResponse::LightGalaxy(Frame& frame)
 
   // The light of the model: the bar swells with the bass, sustained high notes light the arms, and each sharp
   // note sends a ripple out along the arms. A close view holds little but the bar: the swell gets smaller there.
-  const float bar = share * (.5f * m_beat + .16f * m_low) * (.35f + .65f * Smooth(3, 12, Length(Vec3{8, 0, 0} - galaxy.eye)));
+  const float bar = share * (.65f * m_beat + .2f * m_low) * (.35f + .65f * Smooth(3, 12, Length(Vec3{8, 0, 0} - galaxy.eye)));
   for (int n = 0; n + 1 < GalaxyRings; ++n)
   {
     const float r = (n + .5f) * GalaxyReach / GalaxyRings, inner = std::max(0.f, 1 - r * r / 36);
@@ -530,7 +534,7 @@ void MusicResponse::LightGalaxy(Frame& frame)
       const Sight at = sight(baked::GalaxyDensePlaces[flare.site[k]]);
       if (at.across > 1.06f) continue;
       const float size = (k == 0 ? 1 : .45f + .3f * Hash(static_cast<int>(flare.seed), 90 + k)) * (.55f + .6f * flare.strength);
-      const float gain = share * size * size * std::min(1.f, .6f + 13 * age) * (1 - Smooth(1.5f, SupernovaLife, age));
+      const float gain = free * size * size * std::min(1.f, .6f + 13 * age) * (1 - Smooth(1.5f, SupernovaLife, age));
       const float scale = size * baked::Focal / at.depth;                           // pixels per kiloparsec at the place
       const Vec3 tint = Vec3{.62f, .78f, 1} + Vec3{.38f, -.28f, -.8f} * Smooth(.03f, 1, age);
       emit(at.direction, Vec3{.86f, .92f, 1} * (150 * gain * (std::exp(-age / .11f) + .1f * std::exp(-age / .6f))), .9f);
@@ -558,7 +562,7 @@ void MusicResponse::LightGalaxy(Frame& frame)
       if (age >= 0 && age < TwinkleLife && Hash(n, static_cast<int>(wave.seed)) < chance * (.35f + .65f * wave.strength))
         light += wave.strength * (.3f + .7f * Hash(n, 98)) * std::exp(-age / .14f) * (1 - Smooth(.3f, TwinkleLife, age));
     }
-    emit(sights[n].direction, (Hash(n, 99) < .8f ? Vec3{.6f, .78f, 1} : Vec3{1, .86f, .74f}) * (60 * share * light), .8f);
+    emit(sights[n].direction, (Hash(n, 99) < .8f ? Vec3{.6f, .78f, 1} : Vec3{1, .86f, .74f}) * (60 * free * light), .8f);
   }
 }
 
@@ -701,6 +705,7 @@ Frame Scene::At(double seconds) const
     // The style dims the glow of the Milky Way against the stars. The far galaxies follow the model: the galaxy
     // from outside then looks the same in both styles.
     view.gain = style * (1 - handover.sky) * handover.open;
+    view.open = std::log(handover.open) / std::log(OpenMost);
     view.far = style * (1 - handover.stars) * handover.open;
   }
   const auto free = [&frame](const Vec3& direction, const Vec3& light, float soft)
