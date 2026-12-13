@@ -31,7 +31,7 @@ msgid "Ambient effects"
 msgstr ""
 
 msgctxt "#32010"
-msgid "Deep field shows the Milky Way, every catalogued and neighbourhood star, the stars that orbit the hole, the gas cloud, the torn star, and the jet burst. Quiet sky shows a fainter Milky Way, the brightest stars, and only small captured bodies."
+msgid "Deep field shows the full star field, nuclear cluster, gas streams and jet burst. Quiet sky dims the Milky Way and keeps the brightest stars."
 msgstr ""
 
 msgctxt "#32011"
@@ -39,5 +39,5 @@ msgid "Show a calm clock and date with an adaptive dark halo along the left of t
 msgstr ""
 
 msgctxt "#32012"
-msgid "Show the flowing accretion disk, hot spots, and the 60 minute story of captured matter. Disable this setting to keep the flight through space, the hole, and the clock while every lit element keeps moving."
+msgid "Animate the disk, captured matter and music response. To follow music, select the Starlight visualiser and allow the screensaver during audio playback. Disable ambient effects for camera motion alone."
 msgstr ""

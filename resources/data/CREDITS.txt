@@ -17,4 +17,14 @@ galaxy.bin
   (https://www.spitzer.caltech.edu/image/ssc2008-10a1-the-milky-way-galaxy).
   NASA/JPL-Caltech/R. Hurt (SSC/Caltech).
 
+nucleus.bin and bulge.bin
+  Starlight models the Galactic bulge, nuclear disc, old cluster, young stars and dust.
+  The generated positions and brightnesses represent stellar populations.
+  The disk, gas captures and jets show an imagined active phase of Sagittarius A*.
+
+jupiter.bin and proxima.bin
+  Procedural artwork. The surface and clouds of Proxima b are hypothetical.
+  Orbital distance from the NASA Exoplanet Catalog
+  (https://science.nasa.gov/exoplanet-catalog/proxima-centauri-b/).
+
 Every other file is computed by tools/bake.py in the source repository.
