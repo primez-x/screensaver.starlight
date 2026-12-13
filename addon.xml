@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<addon id="screensaver.starlight" name="Starlight" version="4.4.1" provider-name="primez-x">
+<addon id="screensaver.starlight" name="Starlight" version="4.5.0" provider-name="primez-x">
   <requires>
     <import addon="kodi.binary.global.main" version="2.0.2"/>
     <import addon="kodi.binary.global.gui" version="5.15.0"/>
@@ -16,7 +16,10 @@
       <icon>icon.png</icon>
       <fanart>fanart.jpg</fanart>
     </assets>
-    <news>v4.4.1
+    <news>v4.5.0
+Jupiter now shows the real planet: the Cassini colour map from NASA, with the Great Red Spot and the turbulent wake behind the spot, white ovals, and the folded clouds of the belts. The map replaces the painted bands and the spiral spot.
+
+v4.4.1
 Supernovae and twinkles now fade with the Milky Way as the camera climbs out of the plane and descends again, and in the Quiet sky style. The brightness follows the camera at full speed through both passages.
 
 v4.4.0

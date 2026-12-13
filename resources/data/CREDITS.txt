@@ -22,7 +22,13 @@ nucleus.bin and bulge.bin
   The generated positions and brightnesses represent stellar populations.
   The disk, gas captures and jets show an imagined active phase of Sagittarius A*.
 
-jupiter.bin and proxima.bin
+jupiter.bin
+  Cassini's best maps of Jupiter, cylindrical map PIA07782
+  (https://science.nasa.gov/photojournal/cassinis-best-maps-of-jupiter-cylindrical-map).
+  NASA/JPL/Space Science Institute. tools/bake.py fills the unobserved polar caps
+  and moves the colour of the white zones to cream.
+
+proxima.bin
   Procedural artwork. The surface and clouds of Proxima b are hypothetical.
   Orbital distance from the NASA Exoplanet Catalog
   (https://science.nasa.gov/exoplanet-catalog/proxima-centauri-b/).

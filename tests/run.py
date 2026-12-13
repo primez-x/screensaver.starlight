@@ -134,6 +134,45 @@ assert cursor == len(stars), "buckets do not cover stars.bin"
 assert abs((quiet_total - members) / (len(stars) - members) - 0.25) < 0.01, "quiet share drifted from 25%"
 assert list(stars[value("Supergiant")][:3]) == numbers("SupergiantPlace"), "the row Supergiant is not at SupergiantPlace"
 
+# Jupiter carries a real cloud map: rows from south to north, columns from longitude -180 toward the east.
+jw, jh = value("PlanetWidth"), value("PlanetHeight")
+jupiter = unpacked["jupiter.bin"]
+row_at = lambda lat: min(jh - 1, int((lat + 90) / 180 * jh))
+col_at = lambda lon: int((lon + 180) / 360 * jw) % jw
+texel = lambda x, y: jupiter[3 * (y * jw + x % jw) : 3 * (y * jw + x % jw) + 3]
+luma = lambda x, y: sum(texel(x, y)) / 3
+
+
+def spread(lon0, lon1, lat0, lat1):
+    values = [luma(x, y) for y in range(row_at(lat0), row_at(lat1)) for x in range(col_at(lon0), col_at(lon0) + int((lon1 - lon0) / 360 * jw))]
+    mean = sum(values) / len(values)
+    return math.sqrt(sum((v - mean) ** 2 for v in values) / len(values))
+
+
+# The Great Red Spot is the reddest feature and sits near 22 degrees south (a map upside down puts the spot north).
+redness = []
+for y in range(row_at(-60), row_at(60) - 8, 8):
+    for x in range(0, jw, 8):
+        block = [texel(x + i, y + k) for k in range(8) for i in range(8)]
+        redness.append((sum(p[0] - p[2] for p in block) / 64, x + 4, y + 4))
+_, spot_x, spot_y = max(redness)
+spot_lat, spot_lon = (spot_y + 0.5) / jh * 180 - 90, (spot_x + 0.5) / jw * 360 - 180
+assert -27 < spot_lat < -17, f"the Great Red Spot is at latitude {spot_lat:.1f}, not near 22 S"
+# The turbulent wake of the spot trails to the west, in the belt north of the spot (a mirrored map puts the wake east).
+west, east = spread(spot_lon - 40, spot_lon - 12, spot_lat + 4, spot_lat + 10), spread(spot_lon + 12, spot_lon + 40, spot_lat + 4, spot_lat + 10)
+assert west > 1.3 * east, f"the wake of the Great Red Spot is not west of the spot ({west:.1f} west, {east:.1f} east)"
+# No seam where longitude wraps: the step from the last column to the first is like a step between neighbours.
+step = lambda x: sum(abs(a - b) for y in range(jh) for a, b in zip(texel(x, y), texel(x + 1, y))) / (3 * jh)
+assert step(jw - 1) <= 2 * sum(step(x) for x in range(0, jw - 1, 128)) / len(range(0, jw - 1, 128)), "seam where longitude wraps"
+# No flat disc and no ring round the poles: rows near a pole keep cloud detail and change smoothly.
+rows = [sum(luma(x, y) for x in range(0, jw, 4)) / (jw // 4) for y in range(jh)]
+for y in list(range(3, row_at(-60))) + list(range(row_at(60), jh - 3)):
+    assert max(luma(x, y) for x in range(0, jw, 4)) - min(luma(x, y) for x in range(0, jw, 4)) >= 2, f"row {y} near a pole is flat"
+    assert abs(rows[y + 1] - rows[y]) <= 3, f"ring at row {y} near a pole"
+# Reflectance stays near the geometric albedo of Jupiter (0.5): the exposure and the lights of the stop assume that.
+albedo = sum((v / 255) ** 2 for v in jupiter) / len(jupiter)
+assert 0.38 < albedo < 0.62, f"mean reflectance of Jupiter {albedo:.2f}"
+
 with tempfile.TemporaryDirectory(prefix="starlight-host-") as build:
     subprocess.run(["cmake", "-S", str(root), "-B", build,
                     "-DSTARLIGHT_BUILD_ADDON=OFF", "-DCMAKE_BUILD_TYPE=Release"], check=True)
