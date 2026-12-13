@@ -410,6 +410,50 @@ int main()
     }
   }
 
+  // The first resolved disk must stay near the flight axis across launch phases.
+  for (unsigned seed : {1u, 7u, 42u, 87u})
+  {
+    const Scene scene(seed, deep);
+    for (int t = 2850; t <= 2920; ++t)
+    {
+      const Frame f = AtHour(scene, t);
+      const Pixel p = OnScreen(f, f.hole.direction);
+      Check(std::fabs(p.x - 960) < 180 && std::fabs(p.y - 540) < 100, "the disk drifts across the approach");
+    }
+  }
+
+  // Kicks and treble must excite separate stars. An attack must survive the galaxy cache,
+  // recoil once, then release without moving the sky, retriggering or crossing the seam.
+  {
+    const Scene scene(1, deep);
+    const Frame field = AtHour(scene, 957), galaxy = AtHour(scene, 2150);
+    MusicResponse music;
+    StarlightAudio audio{};
+    audio.bassSerial = 1;
+    audio.bassHit = .9f;
+    bool outward = false, inward = false;
+    for (int i = 0; i < 160; ++i)
+    {
+      if (i == 12) audio.transientSerial = 1, audio.transientHit = .8f;
+      music.Advance(audio, 1.f / 60);
+      Frame stars = field, arms = galaxy, black = AtHour(scene, 3590);
+      music.Apply(stars);
+      music.Apply(arms);
+      music.Apply(black);
+      if (i == 0)
+        Check(stars.pulse.x > .6f && stars.pulse.y == 0 && arms.pointCount > galaxy.pointCount,
+              "bass misses the first frame of the star field or the galaxy");
+      if (i == 12) Check(stars.pulse.y > .5f, "short treble attack lost");
+      outward |= stars.pulse.z > .25f;
+      inward |= stars.pulse.z < -.02f;
+      Check(stars.stars == field.stars && arms.galaxy.gain == galaxy.galaxy.gain && Length(stars.forward - field.forward) == 0,
+            "music flashes or shakes the entire view");
+      Check(black.pointCount == 0 && Length(black.pulse) == 0, "music leaks into the seam");
+      if (i == 159) Check(Length(stars.pulse) < .001f && arms.pointCount == galaxy.pointCount, "held event repeats");
+    }
+    Check(outward && inward, "the field lacks a kick and recoil");
+  }
+
   // The orbit must move the viewpoint, keep the shadow near the centre and retain some panel drift.
   for (unsigned seed : {1u, 7u, 42u})
   {

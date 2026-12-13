@@ -20,7 +20,7 @@
 //   deep 0|1 / accent r g b / accent2 r g b / hole direction(3) x(3) y(3) normal(3) radius speed
 //   flow turns offset weight contrast (twice) / spot azimuth radius gain size stretch (up to 4 lines)
 //   level activity jet jetFront disk / point direction(3) lens light(3) soft / clock hours minutes day month
-//   nucleus eye(3) share / surface map colour(3) / star direction(3) light
+//   nucleus eye(3) share / approach share / pulse bass treble recoil / surface map colour(3) / star direction(3) light
 //   globe centre(3) axis(3) prime(3) scale polar ringInner ringOuter haze tint(3) moon disc
 //   nebula eye(3) x(3) y(3) z(3) share / sun centre(3) drift disc
 //   cluster eye(3) share / lamp place(3) power (up to 8 lines) / galaxy eye(3) x(3) y(3) z(3) gain far
@@ -70,6 +70,8 @@ Job ReadSpec(const std::string& path)
     else if (key == "eye") frame.eye = vec(in);
     else if (key == "gains") in >> frame.sky >> frame.stars >> frame.fade;
     else if (key == "nucleus") frame.nuclearEye = vec(in), in >> frame.nucleus;
+    else if (key == "approach") in >> frame.approach;
+    else if (key == "pulse") frame.pulse = vec(in);
     else if (key == "exposure") in >> frame.limit, frame.fixedExposure = true;
     else if (key == "deep") in >> job.settings.deep;
     else if (key == "accent") in >> job.settings.accent[0] >> job.settings.accent[1] >> job.settings.accent[2];
@@ -145,6 +147,8 @@ void WriteSpec(const std::string& path, const Job& job, float exposure)
     vec(frame.nuclearEye);
     out << ' ' << frame.nucleus;
   }
+  if (frame.approach > 0) out << "\napproach " << frame.approach;
+  if (Length(frame.pulse) > 0) out << "\npulse", vec(frame.pulse);
   out << "\ngains " << frame.sky << ' ' << frame.stars << ' ' << frame.fade << "\nexposure " << exposure << "\ndeep " << job.settings.deep;
   out << "\naccent " << job.settings.accent[0] << ' ' << job.settings.accent[1] << ' ' << job.settings.accent[2];
   out << "\naccent2 " << job.settings.accent2[0] << ' ' << job.settings.accent2[1] << ' ' << job.settings.accent2[2] << '\n';

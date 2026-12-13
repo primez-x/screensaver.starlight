@@ -214,6 +214,8 @@ struct Frame
   Vec3 right, up, forward;       // camera axes in sky (ICRS) coordinates; right = forward cross up
   Vec3 eye;                      // camera place in parsecs, the Sun at the origin
   Vec3 nuclearEye;               // parsecs from Sagittarius A*, before conversion to float
+  Vec3 pulse;                    // bass light, treble light, signed stellar displacement
+  float approach = 0;            // visible depth tracers on the way through the nuclear cluster
   float nucleus = 0;             // inward progress across the bulge and nuclear cluster
   HoleView hole;
   PlanetView planet;
@@ -240,6 +242,7 @@ private:
   struct Flare { float age = 3, radius = 10, phase = 0, strength = 0; };
   std::array<Flare, 4> m_flares{};
   unsigned m_slot = 0, m_count = 0, m_bass = 0, m_transient = 0;
+  float m_low = 0, m_push = 0, m_velocity = 0;
   float m_beat = 0, m_body = 0, m_spark = 0, m_jetAge = 0, m_jet = 0, m_intensity = 1;
 };
 // A launch starts at a random time of the hour before LaunchEnd: not inside the last minutes at the hole and not

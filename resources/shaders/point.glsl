@@ -9,11 +9,10 @@ out float vRad2;
 out float vInvCoreLog2;
 out float vPeak;
 // Places the point and sets the telescope point spread. `soft` is an extra blur radius in 1080p pixels.
-void place(vec3 d, vec3 light, float soft)
+void place(vec3 clip, vec3 light, float soft)
 {
   float seen = max(uSeen, 1.5e-4);
   float peak = max(light.r, max(light.g, light.b));
-  vec3 clip = uView * d;
   if (peak <= seen || clip.z <= 0.0 || abs(clip.x) > clip.z * 1.25 || abs(clip.y) > clip.z * 1.25)
   {
     vLight = vec3(0.0);
@@ -37,4 +36,27 @@ void place(vec3 d, vec3 light, float soft)
   vLight = light;
   gl_Position = vec4(clip.xy, 0.0, clip.z);
   gl_PointSize = 2.0 * rad * uPixel;
+}
+
+// A star keeps the same band when the catalogue changes tile order or the lens splits the image.
+uniform vec3 uPulse;                   // bass, treble, signed recoil
+void star(vec3 clip, vec3 light, vec3 position, float travel)
+{
+  float soft = 0.0;
+  if (dot(uPulse, uPulse) > 1e-7 && clip.z > 0.0 && abs(clip.x) < clip.z * 1.25 && abs(clip.y) < clip.z * 1.25)
+  {
+    uvec3 bits = floatBitsToUint(position);
+    uint id = (bits.x ^ (bits.y * 1664525u) ^ (bits.z * 1013904223u)) * 2246822519u;
+    vec2 band = vec2(id >> 16, id & 65535u) * (1.0 / 65535.0);
+    float bass = smoothstep(0.50, 0.94, band.x);
+    float high = smoothstep(0.58, 0.97, 1.0 - band.x);
+    float pulse = (uPulse.x * bass + uPulse.y * high) * (0.42 + 0.88 * band.y);
+    float peak = max(light.r, max(light.g, light.b));
+    // Keep the original visibility threshold so faint stars never pop at a tile boundary.
+    pulse *= smoothstep(uSeen, 0.012 + uSeen, peak);
+    clip.xy *= 1.0 + travel * uPulse.z * (0.005 + 0.047 * bass) * (0.3 + 0.7 * band.y);
+    light *= 1.0 + pulse * (6.0 + 0.4 / (peak + 0.002));
+    soft = min(1.85, pulse * 1.45);
+  }
+  place(clip, light, soft);
 }

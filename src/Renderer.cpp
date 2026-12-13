@@ -2027,6 +2027,7 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
     const unsigned starProg = lens ? m_field : m_fieldPlain;
     glUseProgram(starProg);
     vec3(starProg, "uEye", eye);
+    vec3(starProg, "uPulse", frame.pulse);
     glUniform3f(At(starProg, "uCap"), StarCap, ClusterCap, central ? 0.f : static_cast<float>(baked::ClusterMembers));
     glUniform2f(At(starProg, "uHide"), static_cast<float>(m_supergiantRow), frame.star.disc);
     if (lens)
@@ -2175,6 +2176,19 @@ bool Renderer::Draw(const Frame& frame, const Settings& settings, const ClockTex
       }
     }
     glDisableVertexAttribArray(1);
+  }
+
+  if (frame.approach > 0)
+  {
+    // Project the nearby gas before the disk, with the same lens as the other compact lights.
+    glUseProgram(m_points);
+    glBlendFunc(GL_ONE, GL_ONE);
+    glDisableVertexAttribArray(0);
+    const float radius = static_cast<float>(hole.radius);
+    glUniform2f(At(m_points, "uInfall"), radius, 1024 * std::log2(radius));
+    lights(m_points, frame.approach * frame.fade * (settings.deep ? 1.f : .4f), 3072);
+    glUniform2f(At(m_points, "uInfall"), 0, 0);
+    glEnableVertexAttribArray(0);
   }
 
   if (disk)

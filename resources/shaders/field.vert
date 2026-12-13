@@ -53,25 +53,11 @@ void main()
     }
     else
       light = shifted(aTint * mag, row.w) * (row.z * uPass.y);
-    float invSeen = peak * (1.0 / seen);
-    float logInv = log2(invSeen) * 0.69314718;
-    float reach = 0.5 * logInv;
-    if (peak > 0.08) reach = max(reach, 9.68 * (logInv - 6.3199686));
-    if (peak > 4.5) reach = max(reach, 98.0 * (logInv - 10.381482));
-    float rad = max(sqrt(max(reach, 0.0)) + 0.05, 0.55);
-    vRad2 = rad * rad;
-    vInvCoreLog2 = 2.88539008;
-    vPeak = peak;
-    vLight = light;
-    gl_Position = vec4(clip.xy, 0.0, clip.z);
-    gl_PointSize = 2.0 * rad * uPixel;
-    return;
+    // Preserve both images near the shadow. Only the wider field moves to the beat.
+    star(clip, light, aPlace.xyz, smoothstep(0.01, 0.12, abs(row.y) - uPass.z));
   }
   else if (uPass.x > 0.5)
-  {
-    vLight = vec3(0.0); vRad2 = 0.0; vInvCoreLog2 = 1.0; vPeak = 0.0;
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0;
-    return;
-  }
-  place(away * inversesqrt(range2), aTint * (mag * uPass.y), 0.0);
+    place(vec3(0.0), vec3(0.0), 0.0);
+  else
+    star(uView * away, aTint * (mag * uPass.y), aPlace.xyz, 1.0);
 }

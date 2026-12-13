@@ -421,12 +421,19 @@ void MusicResponse::Advance(const StarlightAudio& audio, float dt)
     value += (target - value) * (1 - std::exp(-dt / seconds));
   };
   for (auto& flare : m_flares) flare.age += dt;
+  // Exact damped oscillation between drum hits. A new hit adds speed without jumping position.
+  const float decay = std::exp(-9 * dt), c = decay * std::cos(23 * dt), s = decay * std::sin(23 * dt);
+  const float push = c * m_push + s * m_velocity;
+  m_velocity = c * m_velocity - s * m_push;
+  m_push = push;
+  follow(m_low, audio.bass * audio.bass, .055f);
   follow(m_beat, 0, .16f);
   follow(m_body, audio.loudness, .23f);
   // Spectrum already separates attacks. A second timer drops syncopation and fast kick patterns.
   if (audio.bassSerial != m_bass && audio.bassHit > 0)
   {
     m_beat = audio.bassHit;
+    m_velocity = std::min(1.7f, m_velocity + 1.55f * m_beat);
     m_slot = (m_slot + 1) % m_flares.size();
     const float phase = .17f + .381966f * (m_count % 1024) + .095f * Hash(m_count, 52);
     m_flares[m_slot] = {0, 11.f + 8 * Hash(m_count, 51), phase - std::floor(phase), m_beat};
@@ -453,14 +460,64 @@ void MusicResponse::Apply(Frame& frame) const
   frame.planet.starLight *= 1 + lift;
   frame.nebula.share *= 1 + lift;
   frame.cluster.share *= 1 + lift;
-  frame.galaxy.gain *= 1 + lift;
   HoleView& hole = frame.hole;
-  if (hole.radius == 0)
+  // Hand the beat to the gas as the disk fills the view. The music orbit uses gas alone.
+  const float field = m_intensity * (hole.radius == 0 ? 1 : Smooth(145, 430, static_cast<float>(hole.radius)));
+  // The nuclear field has many more bright stars per degree. Keep the kick travel at full scale there.
+  const float light = field * (1 - .55f * frame.nucleus);
+  frame.pulse = {(m_beat + .24f * m_low) * light, (m_spark + .42f * m_jet) * light, m_push * field};
+  const GalaxyView& galaxy = frame.galaxy;
+  if (galaxy.gain > 0)
   {
-    frame.stars *= 1 + lift;
-    return;
+    // Short-lived lights sit in the galactic plane. Draw after the cached galaxy so a hit
+    // reaches every arm on the same frame, even during a partial cache refresh.
+    const auto burst = [&](unsigned seed, float age, float power, bool treble)
+    {
+      if (age >= .8f || power < .001f) return;
+      const float gain = power * m_intensity * std::min(1.f, galaxy.gain) * (1 - Smooth(.35f, .8f, age));
+      const float flash = gain * std::exp(-age * 10), cloud = gain * std::exp(-age * 4);
+      for (int i = 0; i < (treble ? 16 : 24); ++i)
+      {
+        const int id = static_cast<int>(seed % 4096) * 32 + i;
+        const float radius = 1 + 13 * Hash(id, 67), angle = 2 * Pi * Hash(id, 68);
+        const Vec3 offset = Vec3{8 + radius * std::cos(angle), radius * std::sin(angle), .12f * (Hash(id, 69) - .5f)} - galaxy.eye;
+        const Vec3 toward = galaxy.x * offset.x + galaxy.y * offset.y + galaxy.z * offset.z;
+        const float depth = Dot(toward, frame.forward);
+        if (depth < .05f || std::fabs(Dot(toward, frame.right)) > .8f * depth ||
+            std::fabs(Dot(toward, frame.up)) > .5f * depth) continue;
+        const Vec3 d = Unit(toward);
+        const Vec3 tint = treble ? Vec3{.31f, .63f, 1} : Vec3{1, .34f, .09f};
+        const float size = (.45f + .8f * Hash(id, 70)) * (treble ? .55f : 1.f);
+        const float energy = (treble ? .55f : 1.f) * size * size;
+        const auto emit = [&](Vec3 direction, Vec3 colour, float peak, float soft)
+        {
+          if (frame.pointCount < MaxBodies)
+            frame.points[frame.pointCount++] = {direction, -1, colour * (peak * energy), soft * size};
+        };
+        emit(d, {1, .94f, .86f}, 190 * flash, 1.15f + 4 * age);
+        emit(d, tint, 8 * cloud, 3 + 13 * age);
+        emit(d, tint, .66f * cloud, 12 + 32 * age);
+        // The brightest eruptions throw off a few fast knots ahead of the expanding glow.
+        if (size > .82f && !treble)
+        {
+          const float reach = size * (4 + 58 * (1 - std::exp(-age * 3))) / baked::Focal;
+          for (int k = 0; k < 7; ++k)
+          {
+            const float a = angle + k * 2.4f, speed = .45f + .75f * Hash(id, 71 + k);
+            const Vec3 ray = frame.right * std::cos(a) + frame.up * std::sin(a);
+            emit(Unit(d + ray * (speed * reach)), tint, (1 + speed * 8) * cloud, 1.2f - .7f * speed + age);
+          }
+        }
+      }
+    };
+    for (unsigned n = 0; n < m_flares.size(); ++n)
+    {
+      const Flare& flare = m_flares[(m_slot + m_flares.size() - n) % m_flares.size()];
+      burst(m_count - n, flare.age, flare.strength, false);
+    }
+    burst(m_transient + 819, m_jetAge, m_spark, true);
   }
-  if (hole.disk <= 0) return;
+  if (hole.radius == 0 || hole.disk <= 0) return;
   const float strength = m_intensity * hole.disk;
   // Only the slow envelope changes total disk activity. Fast events heat individual filaments.
   hole.activity += .08f * strength * m_body;
@@ -540,7 +597,14 @@ Frame Scene::At(double seconds) const
   // the smallest turn that takes the screen direction of that place onto the view axis. Where the view holds
   // the path, the glide place gives way to the middle of the screen.
   const Vec3 right = Narrow(pose.right), up = Narrow(pose.up), ahead = Narrow(pose.forward);
-  const float glide = 1 - static_cast<float>(pose.steady);
+  // Track the vanishing point while the disk resolves. Return to the full glide on the slow orbit.
+  if (StopAt(pose.stop).object == Object::Hole && pose.range < HoleFar)
+  {
+    const float radius = static_cast<float>(pose.range);
+    frame.approach = Smooth(195, 430, radius) *
+                     (1 - Smooth(std::log(90000.f), std::log(static_cast<float>(HoleFar)), std::log(radius)));
+  }
+  const float glide = (1 - static_cast<float>(pose.steady)) * (1 - .78f * frame.approach);
   const Vec3 toward = Unit(Vec3{glide * (GlideAt(HoleX, m_phase[0], seconds) - (ScreenWidth - 1) / 2) / baked::Focal,
                                 glide * ((ScreenHeight - 1) / 2 - GlideAt(HoleY, m_phase[1], seconds)) / baked::Focal, 1});
   const Vec3 axis{toward.y, -toward.x, 0};
